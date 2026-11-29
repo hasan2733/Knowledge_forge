@@ -186,6 +186,28 @@ CI (`.github/workflows/ci.yml`) runs ruff and then pytest on Python 3.10, 3.11 a
 - Add a pluggable model provider (OpenAI-compatible or local models).
 - Add a retrieval evaluation harness.
 
+## Evaluate retrieval
+
+Run `python -m scripts.eval_retrieval cases.jsonl --k 5` from the repository root after
+ingesting the documents into the configured knowledge base. The script uses the same
+vector store and hybrid search as the app. The default query embedder requires a Gemini
+API key. Set `RERANK=false` before running the script to measure retrieval before model
+reranking. Use the same settings and corpus when comparing retrieval changes.
+
+Each JSONL row has a `question` and either an `expected_source` (the exact source string
+stored by the app) or an `expected_chunk_id`. When both are present, the same result
+must match both. For example:
+
+```json
+{"question":"How do I reset my password?","expected_source":"account-guide"}
+```
+
+The output is one JSON object with the number of cases, the cutoff `k`, and two scores.
+`recall_at_k` is the fraction of cases with their expected match in the first `k` chunks.
+`mrr_at_k` averages the reciprocal rank of the first match over all cases, with misses
+counting as zero. A source-level match counts at most once per question even when
+several chunks come from that source.
+
 ## Contributing / Help wanted
 
 Contributions are welcome, from typo fixes to new ingestion sources. Starter tasks with acceptance criteria are labelled
