@@ -730,7 +730,7 @@
   });
 
   /* ─── Study tools ─────────────────────────────────────────────────────── */
-  const mermaidTheme = () => (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "default");
+  const mermaidTheme = () => (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "neutral");
   function initMermaid() {
     if (window.mermaid) window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: mermaidTheme() });
   }

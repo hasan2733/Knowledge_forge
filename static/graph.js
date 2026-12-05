@@ -6,7 +6,7 @@
   const KF = window.KF;
   const { $, $$, el, icon, api, toast, setLoading, download, slug } = KF;
   const NS = "http://www.w3.org/2000/svg";
-  const PALETTE = ["#4f46e5", "#0891b2", "#059669", "#d97706", "#dc2626", "#7c3aed", "#db2777", "#65a30d", "#0d9488", "#ea580c"];
+  const PALETTE = ["#7a2e26", "#3d5a3a", "#80601a", "#2f4a63", "#6b4a6e", "#9a5b2e", "#4f6b62", "#7d6b4f", "#5b3f2f", "#4a5560"];
   let graph = null;
   let view = "graph";
   let sim = null;
@@ -198,7 +198,7 @@
       clone.setAttribute("xmlns", NS); clone.setAttribute("width", W); clone.setAttribute("height", H);
       const style = svgEl("style");
       const fg = getComputedStyle(document.documentElement).getPropertyValue("--text").trim() || "#111";
-      style.textContent = `text{font:11px system-ui,sans-serif;fill:${fg}}.kg-elabel{font-size:9px;opacity:.7}line{stroke:#94a3b8}.dim{opacity:.15}`;
+      style.textContent = `text{font:11px "Gill Sans","Gill Sans MT","Segoe UI",sans-serif;fill:${fg}}.kg-elabel{font-size:9px;opacity:.7}line{stroke:#a89f8c}.dim{opacity:.15}`;
       clone.prepend(style);
       return { clone, text: new XMLSerializer().serializeToString(clone) };
     };

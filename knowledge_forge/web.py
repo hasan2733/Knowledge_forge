@@ -1161,13 +1161,14 @@ def render_cluster_plot(chunks: list[dict], embeddings: np.ndarray, max_topics: 
     reduced = PCA(n_components=2).fit_transform(embeddings)
 
     palette = [
-        "#4f46e5", "#0891b2", "#059669", "#d97706", "#dc2626", "#7c3aed", "#db2777", "#65a30d", "#0d9488", "#ea580c",
+        "#7a2e26", "#3d5a3a", "#80601a", "#2f4a63", "#6b4a6e", "#9a5b2e", "#4f6b62", "#7d6b4f", "#5b3f2f", "#4a5560",
     ]
     fig, ax = plt.subplots(figsize=(9, 6.5))
+    ax.set_facecolor("#fbf8f1")
     for i in range(n_clusters):
         mask = km.labels_ == i
         ax.scatter(reduced[mask, 0], reduced[mask, 1], s=90, alpha=0.85, color=palette[i % len(palette)],
-                   edgecolors="white", linewidths=0.6, label=labels[i])
+                   edgecolors="#fbf8f1", linewidths=0.6, label=labels[i])
     ax.set_title("Topic clusters in your knowledge base", fontsize=14, fontweight="bold")
     ax.set_xticks([])
     ax.set_yticks([])
@@ -1176,7 +1177,7 @@ def render_cluster_plot(chunks: list[dict], embeddings: np.ndarray, max_topics: 
     ax.legend(title="Topics", loc="best", frameon=True)
     fig.tight_layout()
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, facecolor="white")
+    fig.savefig(buf, format="png", dpi=110, facecolor="#fbf8f1")
     plt.close(fig)
     return f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}", labels
 
