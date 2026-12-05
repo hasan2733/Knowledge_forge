@@ -1,9 +1,29 @@
 # KnowledgeForge
 
+**An open-source, local-first tutor for anything you want to learn.** Point it at your own sources and it
+plans what to study next, teaches it in short cited lessons, checks you, and schedules reviews. The curriculum
+graph, the teaching decisions and your learning data are all yours to inspect, edit and take elsewhere.
+
 [![CI](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml/badge.svg)](https://github.com/nisaral/Knowledge_forge/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/nisaral/Knowledge_forge?style=flat)](https://github.com/nisaral/Knowledge_forge/stargazers)
+
+<sub>Built in the open for students, self-learners, researchers and study groups. MIT licensed. No account required.</sub>
+
+## Why open
+
+Closed study apps keep three things to themselves: the curriculum, your data and the reasons behind what they
+teach you. KnowledgeForge does the opposite.
+
+| | Typical closed study app | KnowledgeForge |
+|---|---|---|
+| Curriculum graph | Hidden | Visible, editable, exportable as JSON or GraphML |
+| Why you're studying this | Not explained | Every plan says which rules picked each item and what's blocked |
+| Your learning data | Locked in | Progress, graph, Anki cards and packs all export |
+| Content | Vendor-curated | Community domain packs anyone can fork and improve |
+| Where it runs | Their cloud | Your machine; fully offline with Ollama |
+| Conflicting sources | Blended into one answer | Flagged, with both passages cited |
 
 KnowledgeForge is a small FastAPI app for retrieval-augmented learning. You add sources (web pages, YouTube
 transcripts, pasted text, PDFs, Markdown, audio, video and images), then chat with them and get cited
@@ -265,6 +285,14 @@ counting as zero. A source-level match counts at most once per question even whe
 several chunks come from that source.
 
 ## Contributing / Help wanted
+
+The most useful contributions don't need deep knowledge of the code:
+
+- **Domain packs.** Write a pack for a subject you know (a syllabus, an exam, a field) and open a PR.
+- **Graph fixes.** Export a pack, correct its study order, and share it back.
+- **Teaching styles and evaluation.** Better lesson prompts, rubrics and checks of how well students actually learn.
+
+Look for issues labelled `good first issue` and `help wanted`.
 
 Contributions are welcome, from typo fixes to new ingestion sources. Starter tasks with acceptance criteria are labelled
 [good first issue](https://github.com/nisaral/Knowledge_forge/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and
