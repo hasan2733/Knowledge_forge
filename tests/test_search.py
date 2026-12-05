@@ -1,4 +1,6 @@
 """Search tab: ranking, filters, snippets/highlights and the /api/search endpoint."""
+from fastapi.testclient import TestClient
+
 from knowledge_forge import search
 from knowledge_forge.web import create_app
 
@@ -59,15 +61,15 @@ def test_grouping_caps_hits_per_page(kb):
 
 
 def test_search_api_validation(kb):
-    c = create_app(kb).test_client()
+    c = TestClient(create_app(kb))
     assert c.post("/api/search", json={"query": "x"}).status_code == 422  # empty KB
     load(kb)
     assert c.post("/api/search", json={}).status_code == 400
     assert c.post("/api/search", json={"query": "x", "k": 0}).status_code == 400
     assert c.post("/api/search", json={"query": "x", "types": [1]}).status_code == 400
-    assert c.post("/api/search", data="nope").status_code == 400
+    assert c.post("/api/search", content="nope").status_code == 400
     r = c.post("/api/search", json={"query": "Bastille 1789", "types": "pdf", "k": 3})
-    body = r.get_json()
+    body = r.json()
     assert r.status_code == 200 and body["pages"][0]["source"] == "notes.pdf"
     hit = body["pages"][0]["hits"][0]
     assert {hit["snippet"][a:b].lower() for a, b in hit["highlights"]} == {"bastille", "1789"}

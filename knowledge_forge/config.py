@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -70,10 +69,13 @@ def _list_env(name: str, default: str = "") -> tuple[str, ...]:
 class Settings:
     # API keys & security
     gemini_api_key: str = ""
-    flask_secret: str = ""
     cors_origins: tuple[str, ...] = ()
 
-    # Models
+    # Models. LLM_PROVIDER=ollama runs generation and embeddings on a local Ollama server.
+    llm_provider: str = "gemini"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:7b"
+    ollama_embed_model: str = "nomic-embed-text"
     embed_model: str = "models/gemini-embedding-001"
     embed_fallback_models: tuple[str, ...] = ("models/gemini-embedding-001", "models/text-embedding-004")
     gen_model: str = "gemini-2.0-flash"
@@ -183,6 +185,15 @@ class Settings:
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key)
 
+    @property
+    def local_models(self) -> bool:
+        return self.llm_provider == "ollama"
+
+    @property
+    def model_configured(self) -> bool:
+        """A model is available: a local Ollama server, or a Gemini key."""
+        return self.local_models or self.gemini_configured
+
     @classmethod
     def from_env(cls) -> Settings:
         if load_dotenv is not None:
@@ -217,9 +228,17 @@ class Settings:
             logger.warning("Unknown VECTOR_STORE=%r; falling back to 'local'.", vector_store)
             vector_store = "local"
 
+        provider = _str_env("LLM_PROVIDER", "gemini").lower()
+        if provider not in ("gemini", "ollama"):
+            logger.warning("Unknown LLM_PROVIDER=%r; using 'gemini'.", provider)
+            provider = "gemini"
+
         return cls(
+            llm_provider=provider,
+            ollama_url=_str_env("OLLAMA_URL", "http://localhost:11434"),
+            ollama_model=_str_env("OLLAMA_MODEL", "qwen2.5:7b"),
+            ollama_embed_model=_str_env("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
             gemini_api_key=_str_env("GEMINI_API_KEY") or _str_env("GOOGLE_API_KEY"),
-            flask_secret=_str_env("FLASK_SECRET"),
             cors_origins=cors,
             embed_model=_str_env("EMBED_MODEL", "models/gemini-embedding-001"),
             gen_model=_str_env("GEN_MODEL", "gemini-2.0-flash"),
@@ -288,7 +307,7 @@ class Settings:
             trusted_proxies=_int_env("TRUSTED_PROXIES", 0, minimum=0),
             host=_str_env("HOST", "127.0.0.1"),
             port=_int_env("PORT", 5000, minimum=1),
-            debug=_bool_env("FLASK_DEBUG", False),
+            debug=_bool_env("DEBUG", _bool_env("FLASK_DEBUG", False)),
             log_level=_str_env("LOG_LEVEL", "INFO").upper(),
             log_format=log_format,
             faiss_ivf_threshold=_int_env("FAISS_IVF_THRESHOLD", 1000, minimum=10),
@@ -308,10 +327,3 @@ class Settings:
 def get_settings() -> Settings:
     return Settings.from_env()
 
-
-def flask_secret(settings: Settings) -> str:
-    """Return the configured Flask secret or an ephemeral random one (with a warning)."""
-    if settings.flask_secret:
-        return settings.flask_secret
-    logger.warning("FLASK_SECRET not set; using a random per-process secret.")
-    return secrets.token_hex(32)

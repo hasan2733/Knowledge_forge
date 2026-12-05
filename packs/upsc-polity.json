@@ -1,0 +1,69 @@
+{
+  "id": "upsc-polity",
+  "name": "UPSC GS-II: Indian polity basics",
+  "description": "The Constitution of India, Fundamental Rights, Directive Principles, Parliament, the President, the Supreme Court and federalism.",
+  "style": "review",
+  "sources": [
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Constitution_of_India"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Fundamental_rights_in_India"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Directive_Principles"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Parliament_of_India"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/President_of_India"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Supreme_Court_of_India"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Federalism_in_India"
+    }
+  ],
+  "prerequisites": [
+    {
+      "concept": "Fundamental Rights",
+      "requires": [
+        "Constitution of India"
+      ]
+    },
+    {
+      "concept": "Directive Principles of State Policy",
+      "requires": [
+        "Constitution of India",
+        "Fundamental Rights"
+      ]
+    },
+    {
+      "concept": "Parliament of India",
+      "requires": [
+        "Constitution of India"
+      ]
+    },
+    {
+      "concept": "Supreme Court of India",
+      "requires": [
+        "Constitution of India"
+      ]
+    },
+    {
+      "concept": "Federalism",
+      "requires": [
+        "Parliament of India"
+      ]
+    }
+  ]
+}

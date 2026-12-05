@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KnowledgeForge — AI learning companion</title>
+<title>KnowledgeForge: study your own sources</title>
 <meta name="description" content="Turn your documents, web pages and videos into a searchable study companion.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M9 9h4v14H9zM15 15l7-6h4l-8 7 8 7h-4z' fill='white'/></svg>">
-<script src="{{ url_for('static', filename='theme.js') }}?v={{ version }}"></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}?v={{ version }}">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237a2e26'/><path d='M9 9h4v14H9zM15 15l7-6h4l-8 7 8 7h-4z' fill='%23fbf8f1'/></svg>">
+<script src="/static/theme.js?v={{ asset_v }}"></script>
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -28,7 +28,6 @@
   <symbol id="i-play" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
-  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
   <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></symbol>
@@ -46,6 +45,7 @@
   <symbol id="i-wand" viewBox="0 0 24 24"><path d="m15 4 5 5L9 20H4v-5z"/><path d="M13 6l5 5"/></symbol>
   <symbol id="i-sitemap" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-3h14v3"/></symbol>
   <symbol id="i-chat-q" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 16h.01"/></symbol>
+  <symbol id="i-path" viewBox="0 0 24 24"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
 </svg>
 
@@ -151,6 +151,7 @@
       <button class="icon-btn only-mobile" id="open-sidebar" aria-label="Open sidebar"><svg><use href="#i-menu"/></svg></button>
       <nav class="tabs" role="tablist" aria-label="Views">
         <button role="tab" class="tab active" id="tab-chat" aria-controls="view-chat" data-view="chat" aria-selected="true"><svg><use href="#i-chat"/></svg><span>Chat</span></button>
+        <button role="tab" class="tab" id="tab-learn" aria-controls="view-learn" data-view="learn" aria-selected="false"><svg><use href="#i-path"/></svg><span>Learn</span></button>
         <button role="tab" class="tab" id="tab-search" aria-controls="view-search" data-view="search" aria-selected="false"><svg><use href="#i-search"/></svg><span>Search</span></button>
         <button role="tab" class="tab" id="tab-create" aria-controls="view-create" data-view="create" aria-selected="false"><svg><use href="#i-wand"/></svg><span>Create</span></button>
         <button role="tab" class="tab" id="tab-graph" aria-controls="view-graph" data-view="graph" aria-selected="false"><svg><use href="#i-graph"/></svg><span>Graph</span></button>
@@ -167,7 +168,7 @@
     </header>
 
     <div class="banner warn" id="key-banner" hidden>
-      <strong>Gemini API key missing.</strong> Set <code>GEMINI_API_KEY</code> in your environment (see <code>.env.example</code>) and restart the server.
+      <strong>No model configured.</strong> Set <code>GEMINI_API_KEY</code>, or run locally with <code>LLM_PROVIDER=ollama</code> (see <code>.env.example</code>), then restart the server.
     </div>
 
     <!-- Chat -->
@@ -175,7 +176,7 @@
       <div class="chat-scroll" id="chat-scroll">
         <div class="chat-inner" id="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div>
         <div class="empty-state" id="chat-empty">
-          <div class="empty-icon"><svg><use href="#i-spark"/></svg></div>
+          <div class="empty-icon"><svg><use href="#i-chat-q"/></svg></div>
           <h1>Ask anything about your sources</h1>
           <p>Answers are grounded in your knowledge base and cite the passages they use.</p>
           <div class="suggestions" id="suggestions">
@@ -196,6 +197,36 @@
         </div>
       </form>
       <p class="composer-hint" id="composer-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>/</kbd> focus · <kbd>?</kbd> shortcuts</p>
+    </section>
+
+    <!-- Learn -->
+    <section class="view hidden" id="view-learn" data-view-pane="learn" role="tabpanel" aria-labelledby="tab-learn">
+      <div class="view-inner wide">
+        <div class="learn-bar">
+          <label class="mini">Scope<select id="learn-group"><option value="">All sources</option></select></label>
+          <label class="mini">Style<select id="learn-mode">
+            <option value="first_principles">Teach from first principles</option>
+            <option value="review">Quick review</option>
+            <option value="socratic">Socratic: questions first</option>
+            <option value="teach_back">Teach it back: you explain</option>
+          </select></label>
+          <label class="mini">Time<select id="learn-minutes"><option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option></select></label>
+          <button class="btn primary" id="learn-go"><svg><use href="#i-path"/></svg>Plan my session</button>
+        </div>
+        <div class="learn-grid">
+          <div class="learn-main" id="learn-main" aria-live="polite">
+            <div class="state-box">
+              <svg><use href="#i-path"/></svg>
+              <p>KnowledgeForge picks what to study next from your sources: reviews that are due, gaps under topics you keep missing, then new topics once what they build on is in place. Every choice it makes is shown, and you can change the order.</p>
+            </div>
+          </div>
+          <div class="learn-side">
+            <aside class="learn-progress card" id="learn-progress" aria-label="Your study path"><p class="muted">Your study path appears here after the first plan.</p></aside>
+            <section class="learn-tools card" id="learn-tools" aria-label="Ask the graph and export your data" hidden></section>
+            <section class="learn-packs card" id="learn-packs" aria-label="Domain packs" hidden></section>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Search -->
@@ -229,7 +260,7 @@
           <label class="mini" data-for="storyboard">Style<select id="sb-style"><option>clear and friendly</option><option>documentary</option><option>for kids</option><option>technical deep-dive</option></select></label>
           <label class="mini hidden" data-for="flashcards">Cards<input id="fc-count" type="number" min="1" max="50" value="12"></label>
           <label class="mini hidden" data-for="flashcards">Difficulty<select id="fc-difficulty"><option>mixed</option><option>easy</option><option>medium</option><option>hard</option></select></label>
-          <button class="btn primary" type="submit" id="create-go"><svg><use href="#i-spark"/></svg>Generate</button>
+          <button class="btn primary" type="submit" id="create-go"><svg><use href="#i-wand"/></svg>Generate</button>
         </form>
         <div id="create-out" class="create-out" aria-live="polite"></div>
         <div id="decks" class="decks"></div>
@@ -310,7 +341,7 @@
   <dl class="keys">
     <dt><kbd>/</kbd></dt><dd>Focus the message box</dd>
     <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Add a link</dd>
-    <dt><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>6</kbd></dt><dd>Chat, search, create, graph, study tools, insights</dd>
+    <dt><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>7</kbd></dt><dd>Chat, learn, search, create, graph, study tools, insights</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> <kbd>Space</kbd> <kbd>F</kbd></dt><dd>Storyboard present mode: previous / next, fullscreen; <kbd>Esc</kbd> exits</dd>
     <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Grade the current review card (again, hard, good, easy)</dd>
     <dt><kbd>Esc</kbd></dt><dd>Stop generating / close panels</dd>
@@ -320,12 +351,13 @@
   </dl>
 </dialog>
 
-<script src="{{ url_for('static', filename='mermaid.min.js') }}"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v={{ version }}"></script>
-<script src="{{ url_for('static', filename='sm2.js') }}?v={{ version }}"></script>
-<script src="{{ url_for('static', filename='crawl.js') }}?v={{ version }}"></script>
-<script src="{{ url_for('static', filename='search.js') }}?v={{ version }}"></script>
-<script src="{{ url_for('static', filename='create.js') }}?v={{ version }}"></script>
-<script src="{{ url_for('static', filename='graph.js') }}?v={{ version }}"></script>
+<script src="/static/mermaid.min.js?v={{ asset_v }}"></script>
+<script src="/static/app.js?v={{ asset_v }}"></script>
+<script src="/static/sm2.js?v={{ asset_v }}"></script>
+<script src="/static/crawl.js?v={{ asset_v }}"></script>
+<script src="/static/search.js?v={{ asset_v }}"></script>
+<script src="/static/create.js?v={{ asset_v }}"></script>
+<script src="/static/graph.js?v={{ asset_v }}"></script>
+<script src="/static/learn.js?v={{ asset_v }}"></script>
 </body>
 </html>

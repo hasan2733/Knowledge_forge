@@ -4,9 +4,9 @@
 (() => {
   "use strict";
   const KF = window.KF;
-  const { $, $$, el, icon, api, toast, setLoading, download, slug } = KF;
+  const { $, $$, el, icon, fill, api, toast, setLoading, download, slug } = KF;
   const NS = "http://www.w3.org/2000/svg";
-  const PALETTE = ["#4f46e5", "#0891b2", "#059669", "#d97706", "#dc2626", "#7c3aed", "#db2777", "#65a30d", "#0d9488", "#ea580c"];
+  const PALETTE = ["#7a2e26", "#3d5a3a", "#80601a", "#2f4a63", "#6b4a6e", "#9a5b2e", "#4f6b62", "#7d6b4f", "#5b3f2f", "#4a5560"];
   let graph = null;
   let view = "graph";
   let sim = null;
@@ -18,8 +18,8 @@
   };
   const scopeBody = () => ({ ...KF.scopeBody($("#graph-group").value), topic: $("#graph-topic").value.trim() || undefined });
   const out = () => $("#graph-out");
-  const busy = () => out().replaceChildren(el("div", { class: "skeleton", style: "height:360px" }));
-  const fail = (err) => { out().replaceChildren(el("div", { class: "state-box" }, icon("alert"), el("p", {}, err.message))); toast(err.message, "error"); };
+  const busy = () => fill(out(), el("div", { class: "skeleton", style: "height:360px" }));
+  const fail = (err) => { fill(out(), el("div", { class: "state-box" }, icon("alert"), el("p", {}, err.message))); toast(err.message, "error"); };
   const fallbackNote = (on, what = "This view") => on ? el("p", { class: "notice" }, `${what} was built with a text-based fallback because the AI model was unavailable.`) : null;
 
   /* ─── Force simulation (velocity Verlet-ish, O(n²) repulsion; fine for ≤150 nodes) ─── */
@@ -71,7 +71,7 @@
 
   /* ─── Graph view ─── */
   function renderGraph() {
-    if (!graph) { out().replaceChildren(el("p", { class: "placeholder" }, "Build the graph to explore entities and how they relate.")); return; }
+    if (!graph) { fill(out(), el("p", { class: "placeholder" }, "Build the graph to explore entities and how they relate.")); return; }
     sim?.stop();
     const colour = new Map(graph.types.map((t, i) => [t, PALETTE[i % PALETTE.length]]));
     const radius = (n) => 7 + n.importance * 16;
@@ -163,10 +163,10 @@
     function select(id) {
       selected = selected === id ? null : id;
       highlight();
-      if (!selected) { panel.replaceChildren(el("p", { class: "muted" }, "Nothing selected.")); return; }
+      if (!selected) { fill(panel, el("p", { class: "muted" }, "Nothing selected.")); return; }
       const n = byId.get(id);
       const rel = graph.edges.filter((e) => e.source === id || e.target === id);
-      panel.replaceChildren(
+      fill(panel, 
         el("div", { class: "kg-head" }, el("span", { class: "dot", style: `background:${colour.get(n.type)}` }), el("h3", {}, n.name), el("span", { class: "chip" }, n.type)),
         n.description ? el("p", {}, n.description) : null,
         n.aliases.length ? el("p", { class: "muted" }, `Also: ${n.aliases.slice(0, 5).join(", ")}`) : null,
@@ -198,7 +198,7 @@
       clone.setAttribute("xmlns", NS); clone.setAttribute("width", W); clone.setAttribute("height", H);
       const style = svgEl("style");
       const fg = getComputedStyle(document.documentElement).getPropertyValue("--text").trim() || "#111";
-      style.textContent = `text{font:11px system-ui,sans-serif;fill:${fg}}.kg-elabel{font-size:9px;opacity:.7}line{stroke:#94a3b8}.dim{opacity:.15}`;
+      style.textContent = `text{font:11px "Gill Sans","Gill Sans MT","Segoe UI",sans-serif;fill:${fg}}.kg-elabel{font-size:9px;opacity:.7}line{stroke:#a89f8c}.dim{opacity:.15}`;
       clone.prepend(style);
       return { clone, text: new XMLSerializer().serializeToString(clone) };
     };
@@ -225,7 +225,7 @@
         el("div", { class: "kg-side" }, panel, el("details", { class: "kg-list-wrap", open: true }, el("summary", {}, `${graph.nodes.length} entities`), list))),
       legend,
       el("p", { class: "hint" }, `${graph.nodes.length} entities · ${graph.edges.length} relations · ${graph.passages} passages in ${graph.batches} batch(es). Drag nodes, scroll to zoom, drag the background to pan.`));
-    out().replaceChildren(wrap);
+    fill(out(), wrap);
     sim = simulate(graph.nodes, graph.edges, W, H, tick);
   }
   const graphTitle = () => `knowledge-graph-${$("#graph-topic").value.trim() || "all"}`;
@@ -249,7 +249,7 @@
     busy();
     try {
       const d = await api("/api/overview", { method: "POST", body: scopeBody() });
-      out().replaceChildren(
+      fill(out(), 
         fallbackNote(d.fallback, "This overview"),
         el("section", { class: "ov-all" }, el("h3", {}, "Across your sources"), el("p", {}, d.overall),
           el("div", { class: "chips" }, d.key_topics.map((t) => el("button", { class: "chip", onclick: () => KF.askAbout(`Tell me about ${t} using my sources.`) }, t)))),
@@ -268,7 +268,7 @@
     try {
       const d = await api("/api/concept-map", { method: "POST", body: scopeBody() });
       const box = el("div", {});
-      out().replaceChildren(fallbackNote(d.fallback, "This map"), box);
+      fill(out(), fallbackNote(d.fallback, "This map"), box);
       await KF.renderMermaid(box, d.mermaid_code, "Concept map");
     } catch (err) { fail(err); }
   }
@@ -281,7 +281,7 @@
       const dl = el("dl", { class: "glossary" });
       const draw = () => {
         const q = filter.value.trim().toLowerCase();
-        dl.replaceChildren(...d.terms.filter((t) => !q || t.term.toLowerCase().includes(q) || t.definition.toLowerCase().includes(q)).flatMap((t) => [
+        fill(dl, ...d.terms.filter((t) => !q || t.term.toLowerCase().includes(q) || t.definition.toLowerCase().includes(q)).flatMap((t) => [
           el("dt", {}, t.term, el("span", { class: "chip" }, t.type)),
           el("dd", {}, t.definition, t.aliases.length ? el("span", { class: "muted" }, ` (also: ${t.aliases.join(", ")})`) : null,
             t.sources[0] ? el("span", { class: "muted" }, ` — ${KF.displayName(t.sources[0].source)}`) : null)]));
@@ -289,7 +289,7 @@
       filter.addEventListener("input", draw);
       draw();
       const md = () => d.terms.map((t) => `**${t.term}** (${t.type}): ${t.definition}`).join("\n\n");
-      out().replaceChildren(fallbackNote(d.fallback, "This glossary"),
+      fill(out(), fallbackNote(d.fallback, "This glossary"),
         el("div", { class: "kg-tools" }, filter, el("button", { class: "btn small", onclick: () => download("glossary.md", new Blob([md()], { type: "text/markdown" })) }, icon("download"), "MD")),
         d.terms.length ? dl : el("p", { class: "placeholder" }, "No defined terms were found."));
     } catch (err) { fail(err); }
@@ -299,7 +299,7 @@
     busy();
     try {
       const d = await api("/api/timeline", { method: "POST", body: scopeBody() });
-      out().replaceChildren(d.events.length
+      fill(out(), d.events.length
         ? el("ol", { class: "tl" }, d.events.map((e) => el("li", {},
           el("span", { class: "tl-date" }, e.date),
           el("div", {}, el("p", {}, e.text), el("span", { class: "muted" }, KF.displayName(e.source))))))
@@ -319,16 +319,16 @@
       setLoading(go, true);
       try {
         const d = await api("/api/connect", { method: "POST", body: { ...scopeBody(), a: a.value.trim(), b: b.value.trim() } });
-        res.replaceChildren(
+        fill(res, 
           el("p", { class: "connect-expl" }, d.explanation),
           d.fallback && d.paths.length ? el("p", { class: "hint" }, "Explanation is templated from the graph (model unavailable).") : null,
           d.paths.map((p, i) => el("div", { class: "path" }, el("strong", {}, `Path ${i + 1}: `),
             p.names.flatMap((n, j) => [j ? el("span", { class: "arrow" }, ` —${p.edges[j - 1].label}→ `) : null, el("span", { class: "chip" }, n)]))),
           el("button", { class: "btn small", onclick: () => KF.askAbout(`How is ${d.from} connected to ${d.to}? Use my sources.`) }, icon("chat-q"), "Ask about this"));
-      } catch (err) { res.replaceChildren(el("p", { class: "crawl-error" }, err.message)); }
+      } catch (err) { fill(res, el("p", { class: "crawl-error" }, err.message)); }
       finally { setLoading(go, false); }
     } }, a, b, go, dl);
-    out().replaceChildren(el("p", { class: "muted" }, graph ? "Pick two entities to find how they link in your sources." : "Tip: build the graph first to get name suggestions."), form, res);
+    fill(out(), el("p", { class: "muted" }, graph ? "Pick two entities to find how they link in your sources." : "Tip: build the graph first to get name suggestions."), form, res);
   }
 
   let relatedSource = "";
@@ -340,17 +340,17 @@
     const run = async () => {
       relatedSource = sel.value;
       if (!relatedSource) return;
-      res.replaceChildren(el("div", { class: "skeleton" }));
+      fill(res, el("div", { class: "skeleton" }));
       try {
         const d = await api("/api/related-sources", { method: "POST", body: { source: relatedSource, k: 8 } });
-        res.replaceChildren(d.related.length ? el("ol", { class: "related" }, d.related.map((r) => el("li", {},
+        fill(res, d.related.length ? el("ol", { class: "related" }, d.related.map((r) => el("li", {},
           el("strong", {}, KF.displayName(r.source)), el("span", { class: "muted" }, ` similarity ${(r.similarity * 100).toFixed(0)}%`),
           r.shared_terms.length ? el("div", { class: "chips" }, r.shared_terms.map((t) => el("span", { class: "chip" }, t))) : null)))
           : el("p", { class: "placeholder" }, "No other sources to compare with."));
-      } catch (err) { res.replaceChildren(el("p", { class: "crawl-error" }, err.message)); }
+      } catch (err) { fill(res, el("p", { class: "crawl-error" }, err.message)); }
     };
     sel.addEventListener("change", run);
-    out().replaceChildren(sources.length ? el("div", { class: "kg-tools" }, el("label", { class: "mini grow" }, "Find sources similar to", sel)) : el("p", { class: "placeholder" }, "Add sources first."), res);
+    fill(out(), sources.length ? el("div", { class: "kg-tools" }, el("label", { class: "mini grow" }, "Find sources similar to", sel)) : el("p", { class: "placeholder" }, "Add sources first."), res);
     if (sources.length) run();
   }
 

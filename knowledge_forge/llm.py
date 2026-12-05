@@ -6,27 +6,40 @@ import logging
 import re
 from collections.abc import Iterator
 
-from knowledge_forge import gemini
+from knowledge_forge import gemini, ollama
 from knowledge_forge.config import get_settings
 from knowledge_forge.errors import MISSING_KEY_MESSAGE, ConfigurationError, LLMError
 
 logger = logging.getLogger(__name__)
 
 
+def ensure_model_configured() -> None:
+    """Fail fast with a clear message when there is no model to call."""
+    if not get_settings().model_configured:
+        raise ConfigurationError(MISSING_KEY_MESSAGE)
+
+
 def ensure_gemini_configured() -> None:
-    """Fail fast with a clear message when no API key is configured."""
-    if not get_settings().gemini_api_key:
+    """For features only Gemini offers (reading audio, video and images)."""
+    settings = get_settings()
+    if settings.local_models:
+        raise ConfigurationError("Audio, video and image sources need Gemini. Local models take text only.")
+    if not settings.gemini_api_key:
         raise ConfigurationError(MISSING_KEY_MESSAGE)
 
 
 def generate_content(prompt: str, system: str | None = None, json_mode: bool = False) -> str:
-    """Generate text with retries/backoff (see :mod:`knowledge_forge.gemini`)."""
-    ensure_gemini_configured()
+    """Generate text with retries/backoff on the configured provider."""
+    ensure_model_configured()
+    if get_settings().local_models:
+        return gemini.with_retries(lambda: ollama.generate(prompt, system=system, json_mode=json_mode), "generation")
     return gemini.generate(prompt, system=system, json_mode=json_mode)
 
 
 def stream_content(prompt: str, system: str | None = None) -> Iterator[str]:
-    ensure_gemini_configured()
+    ensure_model_configured()
+    if get_settings().local_models:
+        return ollama.generate_stream(prompt, system=system)
     return gemini.generate_stream(prompt, system=system)
 
 

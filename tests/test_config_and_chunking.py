@@ -32,13 +32,6 @@ def test_missing_key_is_reported(monkeypatch):
     assert not config.get_settings().gemini_configured
 
 
-def test_flask_secret_generated_when_unset(monkeypatch):
-    monkeypatch.delenv("FLASK_SECRET")
-    config.get_settings.cache_clear()
-    secret = config.flask_secret(config.get_settings())
-    assert len(secret) >= 32
-
-
 def test_chunking_windows_and_overlap():
     words = " ".join(f"w{i}" for i in range(25))
     chunks = chunk_text(words, size=10, overlap=2)

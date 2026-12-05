@@ -24,6 +24,7 @@ RUN if [ "$INSTALL_JS" = "true" ]; then \
 
 COPY app.py gunicorn.conf.py pyproject.toml ./
 COPY knowledge_forge ./knowledge_forge
+COPY packs ./packs
 COPY templates ./templates
 COPY static ./static
 

@@ -1,0 +1,46 @@
+{
+  "id": "paper-reading",
+  "name": "Reading research papers",
+  "description": "The ideas you need to read an empirical paper critically: peer review, hypotheses, p-values, confidence intervals, ablations and reproducibility.",
+  "style": "socratic",
+  "sources": [
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Peer_review"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Statistical_hypothesis_test"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/P-value"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Confidence_interval"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Ablation_(artificial_intelligence)"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Reproducibility"
+    }
+  ],
+  "prerequisites": [
+    {
+      "concept": "P-value",
+      "requires": [
+        "Statistical hypothesis test"
+      ]
+    },
+    {
+      "concept": "Confidence interval",
+      "requires": [
+        "P-value"
+      ]
+    }
+  ]
+}

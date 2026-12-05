@@ -1,0 +1,69 @@
+{
+  "id": "ml-fundamentals",
+  "name": "ML fundamentals",
+  "description": "How neural networks learn: loss functions, gradients, the chain rule, backpropagation, gradient descent and overfitting.",
+  "style": "first_principles",
+  "sources": [
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Loss_function"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Gradient"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Chain_rule"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Backpropagation"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Gradient_descent"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Stochastic_gradient_descent"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Overfitting"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Regularization_(mathematics)"
+    }
+  ],
+  "prerequisites": [
+    {
+      "concept": "Backpropagation",
+      "requires": [
+        "Chain rule",
+        "Gradient",
+        "Loss function"
+      ]
+    },
+    {
+      "concept": "Gradient descent",
+      "requires": [
+        "Gradient",
+        "Loss function"
+      ]
+    },
+    {
+      "concept": "Stochastic gradient descent",
+      "requires": [
+        "Gradient descent"
+      ]
+    },
+    {
+      "concept": "Regularization",
+      "requires": [
+        "Overfitting"
+      ]
+    }
+  ]
+}
