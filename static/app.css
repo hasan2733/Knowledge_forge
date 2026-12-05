@@ -489,7 +489,7 @@ button.chip{cursor:pointer}
 .q-card > div{width:100%}
 .q-feedback{font-size:14px}
 .finish-card{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
-.learn-progress{position:sticky;top:0;max-height:calc(100vh - 140px);overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.learn-progress{max-height:calc(100vh - 220px);overflow-y:auto;display:flex;flex-direction:column;gap:10px}
 .path{list-style:none;display:flex;flex-direction:column;gap:8px}
 .path-row{display:flex;flex-direction:column;gap:4px;font-size:13.5px;padding-bottom:8px;border-bottom:1px solid var(--border)}
 .path-side{display:flex;gap:8px;align-items:center}
@@ -508,3 +508,28 @@ button.chip{cursor:pointer}
 .lesson-example{border-left:3px solid var(--primary);border-radius:0}
 hr{border:0;border-top:1px solid var(--border)}
 ::selection{background:var(--primary-soft)}
+.learn-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.digest{font-family:var(--serif);font-size:16px;font-style:italic;color:var(--muted);margin-top:-6px}
+.why{margin-top:6px;font-size:13.5px}
+.why summary{cursor:pointer;color:var(--primary);font-size:13px}
+.why ul{margin:6px 0 0 18px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.hood-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.hood ul{list-style:none;display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.hood-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+.hood-row.hop-2{color:var(--muted);padding-left:14px;border-left:1px solid var(--border)}
+.hood-side{display:flex;align-items:center;gap:6px}
+.hood-edit{margin-top:12px;font-size:13.5px}
+.hood-edit summary{cursor:pointer;color:var(--primary)}
+.hood-add{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:8px}
+.q-score{font-family:var(--mono);font-size:13px;padding:1px 6px;border:1px solid var(--border);border-radius:var(--radius-sm)}
+.q-missing{margin-top:6px;font-size:14px}
+.q-missing ul{margin:4px 0 0 18px}
+.before-form{display:flex;gap:8px;align-items:flex-end}
+.before-out ol{margin:4px 0 0 18px;font-size:13.5px}
+.aside-actions{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.packs{list-style:none;display:flex;flex-direction:column;gap:10px}
+.pack{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;padding-top:10px;border-top:1px solid var(--border)}
+.pack p{margin:2px 0}
+@container (max-width:520px){.hood-cols{grid-template-columns:1fr}}
+.x-spacer{display:inline-block;width:24px}
+.lesson-example p{margin:0}

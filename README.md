@@ -10,15 +10,15 @@ transcripts, pasted text, PDFs, Markdown, audio, video and images), then chat wi
 answers. It can also produce summaries, flashcards, quizzes, Mermaid flowcharts, entity lists and topic
 clusters. Gemini handles embeddings and generation.
 
-![Streaming chat with citation preview](docs/screenshot-chat-light.png)
+![Today's study block in the Learn tab](docs/screenshot-learn-plan-light.png)
 
-| Quiz with scoring (dark) | Flowchart viewer | Flashcards |
-|---|---|---|
-| ![Quiz](docs/screenshot-quiz-dark.png) | ![Flowchart](docs/screenshot-flowchart-light.png) | ![Flashcards](docs/screenshot-flashcards-dark.png) |
+| Lesson with its place in the graph | Teach it back, graded against the sources (dark) |
+|---|---|
+| ![Lesson](docs/screenshot-lesson-light.png) | ![Teach-back feedback](docs/screenshot-teach-back-dark.png) |
 
-| Mobile (360 px) | Mobile sidebar | Tablet (768 px) |
+| Cited chat | Knowledge graph | Phone (375 px) |
 |---|---|---|
-| ![Mobile](docs/screenshot-mobile.png) | ![Mobile sidebar](docs/screenshot-mobile-sidebar.png) | ![Tablet](docs/screenshot-tablet.png) |
+| ![Chat](docs/screenshot-chat-light.png) | ![Graph](docs/screenshot-graph-light.png) | ![Mobile](docs/screenshot-mobile-learn.jpg) |
 
 The screenshots use a demo server with a mocked model, so the answers in them are illustrative.
 
@@ -82,9 +82,17 @@ flowchart LR
 1. **Study path.** The knowledge graph's concepts (dates are skipped) are sent to the model, which lists the direct prerequisites of each one. Names it invents are dropped, cycles are broken, and the result is a topological order. Without the model, edge labels such as "is based on", "requires" or "enables" give the order.
 2. **Learner model.** Each answer updates that concept's mastery with Bayesian Knowledge Tracing; a lucky guess on a 4-option question counts for less than a correct written answer. Finishing a lesson schedules the next review with SM-2. Progress is one JSON file per learner under `DATA_DIR/learners/`, keyed by an id the browser keeps in localStorage. There are no accounts, so anyone with that id can see or reset the progress.
 3. **Planner.** `POST /api/learn/plan` returns at most five items that fit the time budget: due reviews (5 min), "fill a gap" items for a weak prerequisite under a concept you've missed twice (8 min), then new concepts whose prerequisites are at 60% mastery or more (10 min).
-4. **Lessons and grading.** Lessons are generated from the six passages that best match the concept. Multiple-choice answers are checked exactly; written answers are graded by the model, with a word-overlap check when it's unavailable. If the model fails, lessons are built from the source sentences instead and marked as such.
+4. **Lessons and grading.** Lessons are generated from the six passages that best match the concept. Multiple-choice answers are checked exactly. Written answers get a score from 0 to 1 and a list of the specific points they left out; those points are remembered, so a later "fill a gap" item can say what you missed last time. Without the model, a key-point overlap check grades instead. If the model fails, lessons are built from the source sentences and marked as such.
+5. **Teach it back.** In this style the lesson ends with one prompt: explain the concept as if teaching a friend. The explanation is graded against key points taken from the lesson and its sources.
+6. **The graph is visible and editable.** Each lesson shows what comes before and after it, two links deep, with your mastery of each. Every plan item has a "Why this order?" panel (its position, what it builds on and how well you know those, and how many later concepts it unblocks). "What do I need before…" walks the prerequisite links back from any concept. If the order is wrong, remove a link or add one from the lesson; edits are stored in `DATA_DIR/study_edges.json`, apply to everyone using the knowledge base, and survive graph rebuilds because they match concepts by name.
 
-Endpoints: `/api/learn/plan`, `/lesson`, `/answer`, `/complete`, `/progress` and `/reset` (all `POST`, documented at `/docs`).
+Endpoints (all documented at `/docs`): `POST /api/learn/plan`, `/lesson`, `/answer`, `/complete`, `/progress`, `/before`, `/export` and `/reset`; `GET`/`POST /api/learn/edges`; `GET /api/packs` and `POST /api/packs/install`.
+
+### Domain packs
+
+A pack is a JSON file in `packs/` with sources (web pages, YouTube links or inline notes), a default teaching style and prerequisite seeds such as "Backpropagation requires Chain rule". Installing one from the Learn tab ingests its sources like any other and records the seeds as study-order links. Seeds match concepts by name, so they only apply to concepts the graph actually extracts. Three packs ship as examples: `ml-fundamentals`, `upsc-polity` and `paper-reading` (all Wikipedia pages). To add your own, copy one and open a pull request; `tests/test_packs.py` checks every shipped pack is valid.
+
+"Export my progress" downloads your mastery, mistakes, the study path they were measured against and the edge edits as one JSON file.
 
 ## Setup
 
@@ -184,6 +192,7 @@ CI (`.github/workflows/ci.yml`) runs ruff and then pytest on Python 3.10, 3.11 a
 - Gemini is the only model provider, and nothing works without an API key.
 - The `local` store keeps everything in one process, so use `qdrant` (plus `REDIS_URL`) when running several gunicorn workers.
 - There is no authentication or multi-tenancy. Every visitor shares one knowledge base.
+- Learn progress is keyed by a browser-stored id, not an account, and study-order edits apply to everyone sharing the knowledge base.
 - YouTube ingestion depends on public transcripts, and some videos have none or are blocked by region or bot checks.
 - JavaScript rendering is opt-in (`RENDER_JS`) and needs Playwright plus Chromium; without it, JavaScript-rendered pages may yield little text.
 - Retrieval quality has not been formally benchmarked.
@@ -193,7 +202,10 @@ CI (`.github/workflows/ci.yml`) runs ruff and then pytest on Python 3.10, 3.11 a
 
 - Add per-user workspaces and authentication.
 - Run ingestion as background jobs with progress reporting.
-- Add a pluggable model provider (OpenAI-compatible or local models).
+- Add a pluggable model provider (OpenAI-compatible or local models through Ollama or vLLM) so the Learn tab can run fully offline.
+- Exam mode: timed blocks and long-answer practice with rubric feedback.
+- Daily digest delivered outside the app (email or notification), not only at the top of the Learn tab.
+- Incremental graph updates when sources are added, instead of rebuilding.
 - Add a retrieval evaluation harness.
 
 ## Evaluate retrieval

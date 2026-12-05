@@ -4,7 +4,7 @@
   "use strict";
   const KF = window.KF;
   const SM2 = window.SM2;
-  const { $, $$, el, icon, api, toast, setLoading, download, slug } = KF;
+  const { $, $$, el, icon, fill, api, toast, setLoading, download, slug } = KF;
   const NS = "http://www.w3.org/2000/svg";
 
   /* Frame illustrations: small stroke icons (24x24 paths), one per backend ICONS name. */
@@ -59,7 +59,7 @@
       const groups = groupsOf(sources);
       if (groups.length) opts.push(el("optgroup", { label: "Site groups" }, groups.map(([g, n]) => el("option", { value: `g:${g}` }, `${g} (${n} pages)`))));
       opts.push(el("optgroup", { label: "Single source" }, sources.map((s) => el("option", { value: `s:${s.source}` }, KF.displayName(s.source)))));
-      sel.replaceChildren(...opts);
+      fill(sel, ...opts);
       if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
     }
   });
@@ -80,7 +80,7 @@
     const btn = $("#create-go");
     const body = { topic: $("#create-topic").value.trim() || undefined, ...KF.scopeBody($("#create-group").value) };
     const out = $("#create-out");
-    out.replaceChildren(...[88, 70, 80].map((w) => el("div", { class: "skeleton", style: `width:${w}%;height:64px` })));
+    fill(out, ...[88, 70, 80].map((w) => el("div", { class: "skeleton", style: `width:${w}%;height:64px` })));
     setLoading(btn, true);
     try {
       if (mode === "storyboard") {
@@ -90,12 +90,12 @@
       } else {
         const deck = await api("/api/flashcards", { method: "POST", body: { ...body, count: +$("#fc-count").value || 12, difficulty: $("#fc-difficulty").value } });
         saveDeck(deck);
-        out.replaceChildren();
+        fill(out, );
         renderDecks();
         startReview(deckId(deck), true);
       }
     } catch (err) {
-      out.replaceChildren(el("div", { class: "state-box" }, icon("alert"), el("p", {}, err.message)));
+      fill(out, el("div", { class: "state-box" }, icon("alert"), el("p", {}, err.message)));
       toast(err.message, "error", 6000);
     } finally {
       setLoading(btn, false);
@@ -164,7 +164,7 @@
     const out = $("#create-out");
     const tl = el("div", { class: "timeline-bar", role: "img", "aria-label": `Timeline, total ${fmt(total())}` },
       board.frames.map((f, i) => el("button", { class: "tl-seg", style: `flex:${f.duration_sec || 1}`, title: `${i + 1}. ${f.title} (${f.duration_sec}s)`, onclick: () => $(`.frame[data-index="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }) }, String(i + 1))));
-    out.replaceChildren(
+    fill(out, 
       el("div", { class: "result-head" },
         el("div", {}, el("h2", {}, board.title), el("p", { class: "muted" },
           `${board.frames.length} frames · ${fmt(total())} · ${board.passages} passages used${board.map_reduce ? " · summarised in stages (large source set)" : ""}`)),
@@ -213,7 +213,7 @@
     const live = el("div", { class: "sr-only", "aria-live": "polite" });
     const draw = () => {
       const f = board.frames[i];
-      stage.replaceChildren(
+      fill(stage, 
         el("div", { class: "present-frame" },
           el("div", { class: "present-art" }, art(f.icon, 120)),
           el("h2", {}, f.title),
@@ -257,8 +257,8 @@
     const data = SM2.load();
     const decks = Object.values(data.decks).sort((a, b) => b.created - a.created);
     const box = $("#decks");
-    if (!decks.length) { box.replaceChildren(el("p", { class: "placeholder" }, "Generated decks are saved in this browser and scheduled with spaced repetition (SM-2).")); return; }
-    box.replaceChildren(el("h3", {}, "Your decks"), ...decks.map((d) => {
+    if (!decks.length) { fill(box, el("p", { class: "placeholder" }, "Generated decks are saved in this browser and scheduled with spaced repetition (SM-2).")); return; }
+    fill(box, el("h3", {}, "Your decks"), ...decks.map((d) => {
       const due = SM2.dueCards(d.cards, data.states).length;
       return el("div", { class: "deck-row" },
         el("div", { class: "source-meta" }, el("div", { class: "source-name" }, d.title),
@@ -285,7 +285,7 @@
     const out = $("#create-out");
     const finish = () => {
       document.removeEventListener("keydown", reviewKey); reviewKey = null;
-      out.replaceChildren(el("div", { class: "state-box" }, icon("check"), el("p", {}, `Session done: ${done} card${done === 1 ? "" : "s"} reviewed. Due cards come back on schedule.`)));
+      fill(out, el("div", { class: "state-box" }, icon("check"), el("p", {}, `Session done: ${done} card${done === 1 ? "" : "s"} reviewed. Due cards come back on schedule.`)));
       renderDecks();
     };
     const grade = (q) => {
@@ -301,7 +301,7 @@
     const draw = () => {
       const c = queue[0];
       const st = SM2.load().states[c.id];
-      out.replaceChildren(
+      fill(out, 
         el("div", { class: "result-head" }, el("h2", {}, deck.title), el("p", { class: "muted" }, `${queue.length} left · ${done} reviewed${fresh && deck.fallback ? " · text-based cards (model unavailable)" : ""}`)),
         el("div", { class: `fc ${flipped ? "flipped" : ""}`, tabindex: "0", role: "button", "aria-label": flipped ? "Answer shown" : "Show answer (Space)", onclick: () => { flipped = true; draw(); } },
           el("div", { class: "fc-q" }, c.question),

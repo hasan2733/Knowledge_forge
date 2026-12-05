@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import functools
+import hashlib
 import io
 import json
 import logging
@@ -403,6 +404,15 @@ async def _read_request(request: Request, limiter, max_bytes: int) -> RequestCon
     return ctx
 
 
+def _asset_version(static_dir: str) -> str:
+    """Cache-busting token for static URLs: changes whenever any static file changes."""
+    h = hashlib.sha1(__version__.encode())
+    for name in sorted(os.listdir(static_dir)):
+        st = os.stat(os.path.join(static_dir, name))
+        h.update(f"{name}:{st.st_size}:{int(st.st_mtime)}".encode())
+    return h.hexdigest()[:10]
+
+
 def _to_response(result) -> Response:
     if isinstance(result, tuple):
         resp, status = result
@@ -418,7 +428,9 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
                   description="Retrieval-augmented study companion with a proactive tutor.")
     templates = Environment(loader=FileSystemLoader(os.path.join(root, "templates")),
                             autoescape=select_autoescape(["html"]))
-    app.mount("/static", StaticFiles(directory=os.path.join(root, "static")), name="static")
+    static_dir = os.path.join(root, "static")
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    asset_v = _asset_version(static_dir)
     limiter = RateLimiter(settings.rate_limit_per_minute)
     app.state.rate_limiter = limiter
     if settings.trusted_proxies:
@@ -500,7 +512,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
     @route("/")
     def index():
         return HTMLResponse(templates.get_template("index.html").render(
-            version=__version__, max_upload_mb=settings.max_upload_mb,
+            version=__version__, asset_v=asset_v, max_upload_mb=settings.max_upload_mb,
             max_question_chars=settings.max_question_chars, crawl_max_pages=settings.crawl_site_max_pages,
             crawl_default_pages=settings.crawl_site_default_pages, crawl_max_depth=settings.crawl_site_max_depth,
         ))

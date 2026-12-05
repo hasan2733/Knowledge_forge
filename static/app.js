@@ -1111,8 +1111,10 @@
 
   /* ─── Boot ────────────────────────────────────────────────────────────── */
   /* Shared helpers for the feature scripts (crawl.js, search.js, create.js, graph.js). */
+  /** replaceChildren that skips null/undefined, so optional parts of a view can be written inline. */
+  const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null));
   window.KF = {
-    $, $$, el, icon, api, toast, escapeHtml, renderMarkdown, setLoading, download, slug, copyText, displayName,
+    $, $$, el, icon, fill, api, toast, escapeHtml, renderMarkdown, setLoading, download, slug, copyText, displayName,
     showView, renderMermaid, exportPng, refreshSources, state, typing,
     onSources: (fn) => sourceListeners.push(fn),
     askAbout: (text) => { showView("chat"); sendMessage(text); },

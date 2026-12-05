@@ -6,8 +6,8 @@
 <title>KnowledgeForge: study your own sources</title>
 <meta name="description" content="Turn your documents, web pages and videos into a searchable study companion.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237a2e26'/><path d='M9 9h4v14H9zM15 15l7-6h4l-8 7 8 7h-4z' fill='%23fbf8f1'/></svg>">
-<script src="/static/theme.js?v={{ version }}"></script>
-<link rel="stylesheet" href="/static/app.css?v={{ version }}">
+<script src="/static/theme.js?v={{ asset_v }}"></script>
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -208,6 +208,7 @@
             <option value="first_principles">Teach from first principles</option>
             <option value="review">Quick review</option>
             <option value="socratic">Socratic: questions first</option>
+            <option value="teach_back">Teach it back: you explain</option>
           </select></label>
           <label class="mini">Time<select id="learn-minutes"><option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option></select></label>
           <button class="btn primary" id="learn-go"><svg><use href="#i-path"/></svg>Plan my session</button>
@@ -219,7 +220,10 @@
               <p>KnowledgeForge picks what to study next from your sources: reviews that are due, gaps under topics you keep missing, then new topics once what they build on is in place.</p>
             </div>
           </div>
-          <aside class="learn-progress card" id="learn-progress" aria-label="Your progress"><p class="muted">Your study path appears here after the first plan.</p></aside>
+          <div class="learn-side">
+            <aside class="learn-progress card" id="learn-progress" aria-label="Your progress"><p class="muted">Your study path appears here after the first plan.</p></aside>
+            <section class="learn-packs card" id="learn-packs" aria-label="Domain packs" hidden></section>
+          </div>
         </div>
       </div>
     </section>
@@ -346,13 +350,13 @@
   </dl>
 </dialog>
 
-<script src="/static/mermaid.min.js"></script>
-<script src="/static/app.js?v={{ version }}"></script>
-<script src="/static/sm2.js?v={{ version }}"></script>
-<script src="/static/crawl.js?v={{ version }}"></script>
-<script src="/static/search.js?v={{ version }}"></script>
-<script src="/static/create.js?v={{ version }}"></script>
-<script src="/static/graph.js?v={{ version }}"></script>
-<script src="/static/learn.js?v={{ version }}"></script>
+<script src="/static/mermaid.min.js?v={{ asset_v }}"></script>
+<script src="/static/app.js?v={{ asset_v }}"></script>
+<script src="/static/sm2.js?v={{ asset_v }}"></script>
+<script src="/static/crawl.js?v={{ asset_v }}"></script>
+<script src="/static/search.js?v={{ asset_v }}"></script>
+<script src="/static/create.js?v={{ asset_v }}"></script>
+<script src="/static/graph.js?v={{ asset_v }}"></script>
+<script src="/static/learn.js?v={{ asset_v }}"></script>
 </body>
 </html>
