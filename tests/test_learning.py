@@ -205,3 +205,95 @@ def test_mastery_label():
     assert learning.mastery_label(0.2, 0) == "new"
     assert learning.mastery_label(0.18, 3) == "shaky"
     assert learning.mastery_label(0.7, 3) == "getting there" and learning.mastery_label(0.9, 5) == "mastered"
+
+
+def test_neighborhood_before_and_digest(monkeypatch):
+    fake_llm(monkeypatch, {"prerequisites": [{"concept": "Backpropagation", "requires": ["Gradient"]},
+                                             {"concept": "Gradient", "requires": ["Chain rule"]}]})
+    path = learning.study_path(GRAPH)
+    data = {"concepts": {}, "mistakes": [], "days": []}
+    hood = learning.neighborhood(path, "gradient", data)
+    assert [(r["concept"], r["hop"]) for r in hood["before"]] == [("chain rule", 1)]
+    assert [(r["concept"], r["hop"]) for r in hood["after"]] == [("backprop", 1)]
+    two = learning.neighborhood(path, "backprop", data)
+    assert {(r["concept"], r["hop"]) for r in two["before"]} == {("gradient", 1), ("chain rule", 2)}
+    before = learning.before_concept(path, "backpropagation", data)
+    assert [r["concept"] for r in before["before"]] == ["chain rule", "gradient"] and not before["ready"]
+    with pytest.raises(learning.NotFoundError):
+        learning.before_concept(path, "quantum chromodynamics", data)
+    items = learning.plan_block(path, data, 30)
+    assert items[0]["unlocks"] == 1 and items[0]["position"] == 1
+    assert learning.digest(path, items) == "1 new concept. Chain rule unblocks 1 later concept."
+    assert learning.digest(path, []).startswith("Nothing is due")
+
+
+def test_edge_overrides_change_order_and_cache(monkeypatch):
+    fake_llm(monkeypatch, "bad")
+    path = learning.study_path(GRAPH)
+    assert path["requires"]["backprop"] == ["chain rule"] and not path["edited"]
+    learning.edit_edge("add", "Backpropagation", "Gradient")
+    learning.edit_edge("remove", "Backpropagation", "chain rule")
+    path = learning.study_path(GRAPH)
+    assert path["requires"]["backprop"] == ["gradient"] and path["edited"]
+    learning.edit_edge("add", "Gradient", "Backpropagation")  # reverse link replaces the earlier one
+    o = learning.load_overrides()
+    assert ["backpropagation", "gradient"] not in o["add"] and ["gradient", "backpropagation"] in o["add"]
+    with pytest.raises(ValidationError):
+        learning.edit_edge("add", "Gradient", "gradient")
+    with pytest.raises(ValidationError):
+        learning.edit_edge("swap", "a", "b")
+
+
+def test_rubric_grading_and_mistake_memory(monkeypatch):
+    fake_llm(monkeypatch, {"score": 0.4, "missing": ["the chain rule step"], "feedback": "Mention the chain rule."})
+    q = {"type": "explain", "question": "Explain backprop", "answer": "x", "key_points": ["uses the chain rule"]}
+    r = learning.grade(q, "it trains networks")
+    assert not r["correct"] and r["missing"] == ["the chain rule step"] and r["score"] == 0.4
+    monkeypatch.setattr(studio, "generate_content", lambda *a, **k: (_ for _ in ()).throw(studio.LLMError("x")))
+    q = {"type": "explain", "question": "Explain", "answer": "x",
+         "key_points": ["computes the gradient of the loss", "applies the chain rule layer by layer"]}
+    r = learning.grade(q, "It computes the gradient of the loss.")
+    assert r["method"] == "overlap" and r["score"] == 0.5 and r["missing"] == ["applies the chain rule layer by layer"]
+    data = {"concepts": {}, "mistakes": [], "days": []}
+    learning.record_answer(data, "backprop", False, "explain", "Explain", "...", missing=r["missing"])
+    learning.record_answer(data, "backprop", False, "mcq")
+    fake_llm(monkeypatch, {"prerequisites": [{"concept": "Backpropagation", "requires": ["Gradient"]}]})
+    item = learning.plan_block(learning.study_path(GRAPH), data, 30)[0]
+    assert item["kind"] == "remediate" and "applies the chain rule layer by layer" in item["reason"]
+
+
+def test_teach_back_lesson(kb, monkeypatch):
+    kb.sync_source([TEXT], "bp.txt", "text")
+    fake_llm(monkeypatch, "bad")
+    path = learning.study_path(GRAPH)
+    lesson = learning.build_lesson(kb, path, "backprop", {"concepts": {}, "mistakes": [], "days": []},
+                                   mode="teach_back")
+    assert [q["type"] for q in lesson["questions"]] == ["explain"]
+    assert lesson["questions"][0]["key_points"] and "[" not in " ".join(lesson["questions"][0]["key_points"])
+
+
+def test_new_learn_endpoints(kb, monkeypatch):
+    kb.sync_source([TEXT], "bp.txt", "text")
+    from knowledge_forge import graph
+
+    monkeypatch.setattr(graph, "build_graph", lambda *a, **k: GRAPH)
+    fake_llm(monkeypatch, "bad")
+    c = TestClient(create_app(kb))
+    who = {"learner": "abcdef123456"}
+    plan = c.post("/api/learn/plan", json=who).json()
+    assert plan["digest"] and plan["items"][0]["requires"] == []
+    lesson = c.post("/api/learn/lesson", json={**who, "concept": "backprop"}).json()
+    assert lesson["neighborhood"]["before"][0]["name"] == "Chain rule"
+    assert {x["concept"] for x in lesson["concepts"]} == {"gradient", "chain rule"}
+    b = c.post("/api/learn/before", json={**who, "query": "Backpropagation"}).json()
+    assert [r["name"] for r in b["before"]] == ["Chain rule"]
+    assert c.post("/api/learn/edges", json={"action": "add", "concept": "Backpropagation",
+                                            "requires": "Gradient"}).json()["add"] == [["backpropagation", "gradient"]]
+    assert c.get("/api/learn/edges").json()["add"]
+    assert c.post("/api/learn/edges", json={"action": "add", "concept": "x", "requires": "x"}).status_code == 400
+    exp = c.post("/api/learn/export", json=who).json()
+    assert exp["format"] == "knowledgeforge-progress/1" and exp["edges"]["add"]
+    q = {"type": "explain", "question": "Explain", "answer": "x", "key_points": ["computes the gradient"]}
+    r = c.post("/api/learn/answer", json={**who, "concept": "backprop", "question": q,
+                                          "given": "It computes the gradient."}).json()
+    assert r["correct"] and r["score"] == 1.0

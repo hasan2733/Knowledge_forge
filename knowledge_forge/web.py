@@ -32,6 +32,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from knowledge_forge import __version__, js_render, learning, studio
 from knowledge_forge import create as create_mod
 from knowledge_forge import graph as graph_mod
+from knowledge_forge import packs as packs_mod
 from knowledge_forge.cache import redis_health_check
 from knowledge_forge.chunking import content_hash, normalize_text
 from knowledge_forge.config import get_settings
@@ -1065,6 +1066,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         items = learning.plan_block(path, state, minutes)
         prog = learning.progress(path, state)
         return jsonify({"success": True, "items": items, "minutes": sum(i["minutes"] for i in items),
+                        "digest": learning.digest(path, items), "edited": path["edited"],
                         "progress": {k: prog[k] for k in ("mastered", "learning", "new", "due", "streak")},
                         "total": len(path["order"]), "fallback": path["fallback"]})
 
@@ -1074,9 +1076,13 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         data = _json_body()
         k, scope, learner, path = _learn_ctx(data)
         mode = _opt_str(data, "mode", 30) or "first_principles"
-        lesson = learning.build_lesson(k, path, _concept_id(data), learning.load_learner(learner), sources=scope,
-                                       mode=mode, deeper=_opt_bool(data, "deeper", False))
-        return jsonify({"success": True, **lesson})
+        state = learning.load_learner(learner)
+        cid = _concept_id(data)
+        lesson = learning.build_lesson(k, path, cid, state, sources=scope, mode=mode,
+                                       deeper=_opt_bool(data, "deeper", False))
+        concepts = [{"concept": c, "name": path["concepts"][c]["name"]} for c in path["order"] if c != cid]
+        return jsonify({"success": True, **lesson, "neighborhood": learning.neighborhood(path, cid, state),
+                        "concepts": concepts})
 
     @route("/api/learn/answer", methods=("POST",))
     @api_endpoint(limited=True)
@@ -1085,12 +1091,12 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         learner = learning.check_learner_id(data.get("learner"))
         cid = _concept_id(data)
         q = data.get("question")
-        if not isinstance(q, dict) or q.get("type") not in ("mcq", "recall"):
+        if not isinstance(q, dict) or q.get("type") not in ("mcq", "recall", "explain"):
             raise ValidationError("question must be a lesson question object.")
         result = learning.grade(q, data.get("given"))
         state = learning.load_learner(learner)
         s = learning.record_answer(state, cid, result["correct"], q["type"], str(q.get("question", "")),
-                                   str(data.get("given", "")))
+                                   str(data.get("given", "")), missing=result.get("missing"))
         learning.save_learner(learner, state)
         return jsonify({"success": True, **result, "mastery": s["p"],
                         "label": learning.mastery_label(s["p"], s["attempts"])})
@@ -1118,6 +1124,76 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         _, _, learner, path = _learn_ctx(data)
         return jsonify({"success": True, **learning.progress(path, learning.load_learner(learner)),
                         "fallback": path["fallback"]})
+
+    @route("/api/learn/before", methods=("POST",))
+    @api_endpoint(limited=True)
+    def learn_before():
+        """Walk prerequisite links back from a concept: everything to know first, in study order."""
+        data = _json_body()
+        _, _, learner, path = _learn_ctx(data)
+        query = _required_str(data, "query", "Concept", 200)
+        return jsonify({"success": True, **learning.before_concept(path, query, learning.load_learner(learner))})
+
+    @route("/api/learn/edges", methods=("GET",))
+    @api_endpoint
+    def learn_edges():
+        return jsonify({"success": True, **learning.load_overrides()})
+
+    @route("/api/learn/edges", methods=("POST",))
+    @api_endpoint
+    def learn_edit_edge():
+        """Fix the study order: ``{"action": "add"|"remove", "concept": X, "requires": Y}``."""
+        data = _json_body()
+        overrides = learning.edit_edge(_required_str(data, "action", "Action", 10),
+                                       _required_str(data, "concept", "Concept", 200),
+                                       _required_str(data, "requires", "Prerequisite", 200))
+        return jsonify({"success": True, **overrides})
+
+    @route("/api/learn/export", methods=("POST",))
+    @api_endpoint(limited=True)
+    def learn_export():
+        """The learner's mastery, mistakes and the study path they were measured against."""
+        data = _json_body()
+        _, _, learner, path = _learn_ctx(data)
+        state = learning.load_learner(learner)
+        return jsonify({"success": True, "format": "knowledgeforge-progress/1", "exported_at": time.time(),
+                        "progress": learning.progress(path, state), "learner_state": state,
+                        "edges": learning.load_overrides()})
+
+    @route("/api/packs", methods=("GET",))
+    @api_endpoint
+    def list_packs():
+        return jsonify({"success": True, "packs": packs_mod.list_packs()})
+
+    @route("/api/packs/install", methods=("POST",))
+    @api_endpoint(limited=True)
+    def install_pack():
+        """Ingest a domain pack's sources and seed its prerequisites."""
+        pack = packs_mod.load_pack(_required_str(_json_body(), "id", "Pack id", 64))
+        ensure_gemini_configured()
+        k = get_kb()
+
+        def ingest(src):
+            label = src.get("url") or src.get("title") or "pack note"
+            try:
+                if src["type"] == "text":
+                    label = src["title"] or _note_label(src["text"], None)
+                    text, detail, stype = src["text"], None, "text"
+                else:
+                    text, detail, stype = ingest_text_source(src["url"], src["type"], None)
+                if not text:
+                    return label, 0, detail or "No text could be extracted."
+                res = store_text(k, text, label[: get_settings().source_name_max_chars], stype, {"pack": pack["id"]})
+                return label, res["added"], None
+            except KnowledgeForgeError as exc:
+                return label, 0, str(exc)
+
+        result = packs_mod.install_pack(pack, ingest)
+        graph_mod.reset_graph_cache()
+        ok = len(result["sources"]) - result["failed"]
+        return jsonify({"success": True, **result,
+                        "message": f"Added {result['added']} chunks from {ok} of {len(result['sources'])} sources "
+                                   f"in {pack['name']}."})
 
     @route("/api/learn/reset", methods=("POST",))
     @api_endpoint

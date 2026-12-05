@@ -85,7 +85,9 @@ def extraction_prompt(context: str, max_entities: int) -> str:
         "complete name for each entity and list other spellings as aliases. Return ONLY JSON: "
         '{"entities": [{"name", "type", "description": one sentence from the text, "aliases": [], '
         '"citations": [passage numbers]}], "relations": [{"source": entity name, "target": entity name, '
-        '"label": short verb phrase, "citations": [passage numbers]}]}.\n\n'
+        '"label": short verb phrase, "citations": [passage numbers]}]}. For the label, prefer one of "requires", '
+        '"is based on", "is part of", "is a type of", "enables", "uses" or "contrasts with" whenever it fits, '
+        'because learners use these links to decide what to study first.\n\n'
         f"Passages:\n{context}"
     )
 

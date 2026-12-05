@@ -35,12 +35,13 @@ MASTERED = 0.85
 READY = 0.6  # a prerequisite at or above this no longer blocks what depends on it
 MAX_CONCEPTS = 40
 MAX_ITEMS = 5
-MODES = ("first_principles", "review", "socratic")
+MODES = ("first_principles", "review", "socratic", "teach_back")
 MINUTES = {"review": 5, "remediate": 8, "learn": 10}
 
 # Bayesian Knowledge Tracing parameters (Corbett & Anderson). Guess depends on question type.
 P_INIT, P_TRANSIT, P_SLIP = 0.2, 0.15, 0.1
-P_GUESS = {"mcq": 0.25, "recall": 0.05}
+P_GUESS = {"mcq": 0.25, "recall": 0.05, "explain": 0.02}
+PASS_SCORE = 0.6  # graded written answers at or above this count as correct
 
 _LEARNER_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _store_lock = threading.Lock()
@@ -141,11 +142,71 @@ def topo_order(ids: list[str], req: dict[str, set[str]], weight: dict[str, float
     return order, clean
 
 
+# ─── Edge overrides (manual fixes and domain-pack seeds) ─────────────────────
+def _edges_path() -> str:
+    return os.path.join(get_settings().data_dir, "study_edges.json")
+
+
+def load_overrides() -> dict:
+    """``{"add": [[concept, prerequisite], ...], "remove": [...]}`` keyed by normalised names."""
+    try:
+        with open(_edges_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {k: [list(x) for x in data.get(k, []) if isinstance(x, list) and len(x) == 2]
+                    for k in ("add", "remove")}
+    except (OSError, ValueError):
+        pass
+    return {"add": [], "remove": []}
+
+
+def edit_edge(action: str, concept: str, requires: str) -> dict:
+    """Add or remove "``concept`` requires ``requires``". Later edits win over earlier ones."""
+    if action not in ("add", "remove"):
+        raise ValidationError("action must be 'add' or 'remove'.")
+    a, b = norm_name(concept), norm_name(requires)
+    if not a or not b or a == b:
+        raise ValidationError("Pick two different concepts.")
+    data = load_overrides()
+    other = "remove" if action == "add" else "add"
+    data[other] = [e for e in data[other] if e != [a, b]]
+    if [a, b] not in data[action]:
+        data[action].append([a, b])
+    if action == "add":  # the reverse link would make a cycle; the newer statement wins
+        data["add"] = [e for e in data["add"] if e != [b, a]]
+    os.makedirs(os.path.dirname(_edges_path()), exist_ok=True)
+    with _store_lock:
+        tmp = f"{_edges_path()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, _edges_path())
+    reset_learning_cache()
+    return data
+
+
+def apply_overrides(req: dict[str, set[str]], concepts: list[dict], overrides: dict) -> None:
+    """Apply manual links; names resolve through each concept's id, name and aliases."""
+    lookup = {}
+    for c in concepts:
+        for n in [c["id"], c["name"], *c.get("aliases", [])]:
+            lookup.setdefault(norm_name(n), c["id"])
+    for a, b in overrides["add"]:
+        a, b = lookup.get(a), lookup.get(b)
+        if a and b and a != b:
+            req.setdefault(a, set()).add(b)
+            req.get(b, set()).discard(a)
+    for a, b in overrides["remove"]:
+        a, b = lookup.get(a), lookup.get(b)
+        if a and b:
+            req.get(a, set()).discard(b)
+
+
 def study_path(graph: dict) -> dict:
-    """Concepts, cycle-free prerequisites and a study order. Cached per graph."""
+    """Concepts, cycle-free prerequisites and a study order. Cached per graph and overrides."""
     concepts = concepts_of(graph)
     edges = sorted((e["source"], e["target"], e["label"]) for e in graph["edges"])
-    key = [c["id"] for c in concepts] + [list(e) for e in edges]
+    overrides = load_overrides()
+    key = [c["id"] for c in concepts] + [list(e) for e in edges] + [overrides]
     digest = hashlib.sha1(json.dumps(key).encode()).hexdigest()
     with _prereq_lock:
         if digest in _prereq_cache:
@@ -159,10 +220,13 @@ def study_path(graph: dict) -> dict:
     if req is None:
         fallback = True
         req = heuristic_prereqs(graph, ids)
+    req = {k: set(v) for k, v in req.items()}
+    apply_overrides(req, concepts, overrides)
     weight = {c["id"]: c.get("importance", 0) for c in concepts}
     order, clean = topo_order([c["id"] for c in concepts], req, weight)
     result = {"concepts": {c["id"]: c for c in concepts}, "order": order,
-              "requires": {k: sorted(v) for k, v in clean.items()}, "fallback": fallback}
+              "requires": {k: sorted(v) for k, v in clean.items()}, "fallback": fallback,
+              "edited": bool(overrides["add"] or overrides["remove"])}
     with _prereq_lock:
         if len(_prereq_cache) > 16:
             _prereq_cache.clear()
@@ -172,6 +236,57 @@ def study_path(graph: dict) -> dict:
 
 def dependents(path: dict, cid: str) -> list[str]:
     return [k for k, v in path["requires"].items() if cid in v]
+
+
+def _walk(path: dict, start: str, step, hops: int) -> list[tuple[str, int]]:
+    seen, frontier, out = {start}, [start], []
+    for hop in range(1, hops + 1):
+        nxt = []
+        for c in frontier:
+            for n in step(c):
+                if n not in seen:
+                    seen.add(n)
+                    nxt.append(n)
+                    out.append((n, hop))
+        frontier = nxt
+    return out
+
+
+def neighborhood(path: dict, cid: str, data: dict, hops: int = 2) -> dict:
+    """Prerequisites and dependents up to ``hops`` links away, with the learner's mastery."""
+    def row(c, hop):
+        return {"concept": c, "name": path["concepts"][c]["name"], "hop": hop, "mastery": round(mastery(data, c), 3)}
+
+    before = _walk(path, cid, lambda c: path["requires"].get(c, []), hops)
+    after = _walk(path, cid, lambda c: dependents(path, c), hops)
+    return {"before": [row(c, h) for c, h in before], "after": [row(c, h) for c, h in after]}
+
+
+def find_concept(path: dict, query: str) -> str | None:
+    q = norm_name(query)
+    if not q:
+        return None
+    best = None
+    for cid, c in path["concepts"].items():
+        names = [norm_name(n) for n in [c["name"], *c.get("aliases", [])]]
+        score = 2 if q in names else 1 if any(q in n or n in q for n in names if n) else 0
+        if score and (best is None or (score, c.get("importance", 0)) > best[0]):
+            best = ((score, c.get("importance", 0)), cid)
+    return best[1] if best else None
+
+
+def before_concept(path: dict, query: str, data: dict) -> dict:
+    """Everything that comes before a concept, by walking prerequisite links, in study order."""
+    cid = find_concept(path, query)
+    if cid is None:
+        raise NotFoundError(f"'{query}' is not in your study path.")
+    rank = {c: i for i, c in enumerate(path["order"])}
+    chain = sorted({c for c, _ in _walk(path, cid, lambda c: path["requires"].get(c, []), len(path["order"]))},
+                   key=lambda c: rank[c])
+    rows = [{"concept": c, "name": path["concepts"][c]["name"], "mastery": round(mastery(data, c), 3),
+             "ready": mastery(data, c) >= READY} for c in chain]
+    return {"concept": cid, "name": path["concepts"][cid]["name"], "before": rows,
+            "ready": all(r["ready"] for r in rows)}
 
 
 # ─── Learner model ──────────────────────────────────────────────────────────
@@ -236,7 +351,7 @@ def bkt_update(p: float, correct: bool, kind: str = "mcq") -> float:
 
 
 def record_answer(data: dict, cid: str, correct: bool, kind: str, question: str = "", given: str = "",
-                  now: float | None = None) -> dict:
+                  now: float | None = None, missing: list[str] | None = None) -> dict:
     now = now or time.time()
     s = concept_state(data, cid)
     s["p"] = bkt_update(s["p"], correct, kind)
@@ -245,7 +360,7 @@ def record_answer(data: dict, cid: str, correct: bool, kind: str, question: str 
     s["last"] = now
     if not correct:
         data["mistakes"] = (data["mistakes"] + [{"concept": cid, "question": question[:300], "given": given[:300],
-                                                 "at": now}])[-50:]
+                                                 "missing": [m[:120] for m in (missing or [])][:3], "at": now}])[-50:]
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
     if day not in data["days"]:
         data["days"] = (data["days"] + [day])[-400:]
@@ -295,21 +410,35 @@ def plan_block(path: dict, data: dict, minutes: int = 30, now: float | None = No
         if cid in used or len(items) >= MAX_ITEMS or sum(i["minutes"] for i in items) + MINUTES[kind] > budget:
             return False
         used.add(cid)
+        s = data["concepts"].get(cid) or {}
         items.append({"concept": cid, "name": names[cid], "kind": kind, "reason": reason,
-                      "minutes": MINUTES[kind], "mastery": round(mastery(data, cid), 3)})
+                      "minutes": MINUTES[kind], "mastery": round(mastery(data, cid), 3),
+                      "requires": [{"name": names[p], "mastery": round(mastery(data, p), 3)} for p in req.get(cid, [])],
+                      "unlocks": len(dependents(path, cid)), "position": rank[cid] + 1,
+                      "interval_days": s.get("interval") or None})
         return True
+
+    def last_missing(cid):
+        for m in reversed(data["mistakes"]):
+            if m.get("concept") == cid and m.get("missing"):
+                return m["missing"][0]
+        return None
 
     due = sorted((s["due"], cid) for cid, s in data["concepts"].items()
                  if cid in names and s.get("due") and s["due"] <= now)
     for _, cid in due[:2]:
-        add(cid, "review", f"Due for review. Last studied {_ago(data['concepts'][cid]['last'] or now, now)}.")
+        s = data["concepts"][cid]
+        add(cid, "review", f"Due for review. Last studied {_ago(s['last'] or now, now)}; "
+                           f"the gap between reviews is {s.get('interval') or 1:g} day(s).")
 
     struggling = sorted((cid for cid, s in data["concepts"].items()
                          if cid in names and s["attempts"] >= 2 and s["p"] < 0.4), key=lambda c: mastery(data, c))
     for cid in struggling:
         weak = sorted((p for p in req.get(cid, []) if mastery(data, p) < READY), key=lambda p: mastery(data, p))
         if weak:
-            add(weak[0], "remediate", f"You've missed questions on {names[cid]}; this comes before it.")
+            miss = last_missing(cid)
+            hint = f" Last time you left out: {miss}." if miss else ""
+            add(weak[0], "remediate", f"You've missed questions on {names[cid]}; this comes before it.{hint}")
 
     for cid in sorted(path["order"], key=lambda c: rank[c]):
         if mastery(data, cid) >= MASTERED or cid in used:
@@ -323,6 +452,21 @@ def plan_block(path: dict, data: dict, minutes: int = 30, now: float | None = No
     return items
 
 
+def digest(path: dict, items: list[dict]) -> str:
+    """One line for the top of the session, e.g. "2 reviews due and 1 new concept. X unblocks 3 later ones." """
+    if not items:
+        return "Nothing is due. Everything you can start is mastered."
+    kinds = {k: sum(1 for i in items if i["kind"] == k) for k in ("review", "remediate", "learn")}
+    words = {"review": ("review due", "reviews due"), "remediate": ("gap to fill", "gaps to fill"),
+             "learn": ("new concept", "new concepts")}
+    parts = [f"{n} {words[k][n != 1]}" for k, n in kinds.items() if n]
+    line = (", ".join(parts[:-1]) + " and " + parts[-1]) if len(parts) > 1 else parts[0]
+    key = max((i for i in items if i["kind"] == "learn"), key=lambda i: i["unlocks"], default=None)
+    if key and key["unlocks"]:
+        line += f". {key['name']} unblocks {key['unlocks']} later concept{'s' if key['unlocks'] != 1 else ''}"
+    return line[:1].upper() + line[1:] + "."
+
+
 def progress(path: dict, data: dict, now: float | None = None) -> dict:
     now = now or time.time()
     rows, counts = [], {"mastered": 0, "learning": 0, "new": 0}
@@ -333,7 +477,8 @@ def progress(path: dict, data: dict, now: float | None = None) -> dict:
         counts[status] += 1
         rows.append({"concept": cid, "name": c["name"], "type": c["type"], "mastery": round(p, 3), "status": status,
                      "requires": [path["concepts"][r]["name"] for r in path["requires"].get(cid, [])],
-                     "due": s.get("due") if s else None, "attempts": s["attempts"] if s else 0})
+                     "due": s.get("due") if s else None, "attempts": s["attempts"] if s else 0,
+                     "interval_days": s.get("interval") if s else None})
     due = sum(1 for cid in path["order"] if (data["concepts"].get(cid) or {}).get("due") and
               data["concepts"][cid]["due"] <= now)
     return {"concepts": rows, **counts, "due": due, "streak": streak(data["days"], now),
@@ -342,7 +487,7 @@ def progress(path: dict, data: dict, now: float | None = None) -> dict:
 
 
 # ─── Lessons ────────────────────────────────────────────────────────────────
-WORD_CAPS = {"first_principles": 120, "review": 60, "socratic": 90}
+WORD_CAPS = {"first_principles": 120, "review": 60, "socratic": 90, "teach_back": 90}
 DEEPER_CAP = 260
 LESSON_SHAPE = ('{"goal": str, "explanation": str, "example": str, "questions": [{"type": "mcq"|"recall", '
                 '"question": str, "options": [4 x str], "answer": int|str, "explanation": str}], "citations": [int]}')
@@ -350,6 +495,7 @@ _STYLE = {
     "first_principles": "Teach from first principles: start from what the learner already knows, define every term.",
     "review": "The learner has seen this before. Give a brisk refresher of the key points only.",
     "socratic": "Teach Socratically: open with a guiding question, then reveal the idea step by step.",
+    "teach_back": "Give a compact explanation the learner will then have to explain back in their own words.",
 }
 
 
@@ -461,6 +607,8 @@ def build_lesson(kb, path: dict, cid: str, data: dict, *, sources=None, mode: st
     fallback = lesson is None
     if fallback:
         lesson = heuristic_lesson(concept, passages, list(path["concepts"].values()), cap)
+    if mode == "teach_back":
+        lesson["questions"] = [teach_back_question(concept, lesson, passages)]
     for i, q in enumerate(lesson["questions"]):
         q["id"] = i
     return {**lesson, "concept": cid, "name": concept["name"], "mode": mode, "deeper": deeper, "fallback": fallback,
@@ -468,6 +616,19 @@ def build_lesson(kb, path: dict, cid: str, data: dict, *, sources=None, mode: st
             "requires": [path["concepts"][p]["name"] for p in path["requires"].get(cid, [])],
             "unlocks": [path["concepts"][d]["name"] for d in dependents(path, cid)][:5],
             "mastery": round(mastery(data, cid), 3)}
+
+
+def teach_back_question(concept: dict, lesson: dict, passages: list[dict]) -> dict:
+    """One "explain it back" prompt, graded against key points taken from the lesson and its sources."""
+    points = [s for s in studio.sentences(lesson["explanation"]) if len(s.split()) > 3][:4]
+    if len(points) < 2:
+        pat = re.compile(re.escape(concept["name"]), re.I)
+        points += [s for p in passages for s in studio.sentences(p.get("text", "")) if pat.search(s)][:4 - len(points)]
+    return {"type": "explain", "question": f"Explain {concept['name']} in your own words, as if teaching a friend.",
+            "answer": lesson["explanation"], "key_points": [_CITE_RE.sub("", p) for p in points], "explanation": ""}
+
+
+_CITE_RE = re.compile(r"\s*\[\d+(?:,\s*\d+)*\]")
 
 
 # ─── Grading ────────────────────────────────────────────────────────────────
@@ -483,37 +644,66 @@ def overlap_grade(expected: str, given: str) -> tuple[bool, float]:
     return (score >= 0.5 or norm_name(expected) in norm_name(given)) and bool(got), round(score, 3)
 
 
-def judge_prompt(question: str, expected: str, given: str) -> str:
-    return ("Grade a learner's short answer. Accept answers that are correct in meaning even if worded differently; "
-            "reject vague or wrong ones. Return ONLY JSON: {\"correct\": bool, \"feedback\": one sentence}.\n\n"
-            f"Question: {neutralize(question)}\nModel answer: {neutralize(expected)}\n"
-            f"Learner answer: {neutralize(given)}")
+def judge_prompt(question: dict, given: str) -> str:
+    points = question.get("key_points") or []
+    rubric = ""
+    if points:
+        rubric = "Key points the answer should cover:\n" + "\n".join(f"- {neutralize(p)}" for p in points) + "\n"
+    return ("You are grading a learner's written answer. Judge meaning, not wording. Score from 0 to 1 for how much "
+            "of the model answer it gets right, list the specific points it leaves out or gets wrong (short phrases, "
+            "at most 3, empty if none) and give one sentence of feedback that says what to fix. Return ONLY JSON: "
+            '{"score": number, "missing": [str], "feedback": str}.\n\n'
+            f"Question: {neutralize(question.get('question', ''))}\n"
+            f"Model answer: {neutralize(question.get('answer', ''))}\n"
+            f"{rubric}Learner answer: {neutralize(given)}")
+
+
+def overlap_missing(question: dict, given: str) -> tuple[float, list[str]]:
+    """Fallback rubric: the share of key points (or model-answer words) the answer mentions."""
+    got = _content_words(given)
+    points = question.get("key_points") or []
+    if points:
+        hits = [p for p in points if len(_content_words(p) & got) >= max(1, len(_content_words(p)) // 3)]
+        return round(len(hits) / len(points), 3), [p for p in points if p not in hits][:3]
+    ok, score = overlap_grade(question.get("answer", ""), given)
+    missing = sorted(_content_words(question.get("answer", "")) - got)[:3]
+    return (max(score, PASS_SCORE) if ok else score), missing
 
 
 def grade(question: dict, given) -> dict:
-    """``{"correct", "feedback", "method"}`` for one answer."""
+    """``{"correct", "score", "missing", "feedback", "method"}`` for one answer."""
     if question.get("type") == "mcq":
         try:
             ok = int(given) == int(question["answer"])
         except (TypeError, ValueError, KeyError) as exc:
             raise ValidationError("Pick one of the options.") from exc
-        return {"correct": ok, "feedback": question.get("explanation", ""), "method": "exact"}
-    given = studio.text_field(given, 1000)
+        return {"correct": ok, "score": float(ok), "missing": [], "feedback": question.get("explanation", ""),
+                "method": "exact"}
+    given = studio.text_field(given, 2000)
     if not given:
         raise ValidationError("Write an answer first.")
     expected = question.get("answer", "")
 
     def validate(d):
-        if isinstance(d, dict) and isinstance(d.get("correct"), bool):
-            return {"correct": d["correct"], "feedback": studio.text_field(d.get("feedback"), 300)}
-        return None
+        if not isinstance(d, dict):
+            return None
+        score = d.get("score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            if isinstance(d.get("correct"), bool):
+                score = 1.0 if d["correct"] else 0.0
+            else:
+                return None
+        missing = [studio.text_field(m, 120) for m in d.get("missing") or [] if isinstance(m, str) and m.strip()][:3]
+        return {"score": round(min(1.0, max(0.0, float(score))), 3), "missing": missing,
+                "feedback": studio.text_field(d.get("feedback"), 300)}
 
-    judged = studio.llm_json(judge_prompt(question.get("question", ""), expected, given), validate,
-                             '{"correct": bool, "feedback": str}')
+    shape = '{"score": number, "missing": [str], "feedback": str}'
+    judged = studio.llm_json(judge_prompt(question, given), validate, shape)
     if judged:
-        return {**judged, "method": "model", "expected": expected}
-    ok, _ = overlap_grade(expected, given)
-    return {"correct": ok, "feedback": question.get("explanation", ""), "method": "overlap", "expected": expected}
+        return {**judged, "correct": judged["score"] >= PASS_SCORE, "method": "model", "expected": expected}
+    score, missing = overlap_missing(question, given)
+    return {"correct": score >= PASS_SCORE, "score": score, "missing": missing,
+            "feedback": question.get("explanation", ""), "method": "overlap", "expected": expected}
 
 
 def mastery_label(p: float, attempts: int) -> str:
