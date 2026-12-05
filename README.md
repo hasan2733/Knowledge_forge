@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/nisaral/Knowledge_forge?style=flat)](https://github.com/nisaral/Knowledge_forge/stargazers)
 
-KnowledgeForge is a small Flask app for retrieval-augmented learning. You add sources (web pages, YouTube
+KnowledgeForge is a small FastAPI app for retrieval-augmented learning. You add sources (web pages, YouTube
 transcripts, pasted text, PDFs, Markdown, audio, video and images), then chat with them and get cited
 answers. It can also produce summaries, flashcards, quizzes, Mermaid flowcharts, entity lists and topic
 clusters. Gemini handles embeddings and generation.
@@ -30,13 +30,13 @@ You need Docker and a [Gemini API key](https://aistudio.google.com/).
 
 ```bash
 git clone https://github.com/nisaral/Knowledge_forge.git && cd Knowledge_forge
-GEMINI_API_KEY=your-key FLASK_SECRET=$(openssl rand -hex 16) docker compose up --build   # app + Qdrant + Redis -> http://localhost:8000
+GEMINI_API_KEY=your-key docker compose up --build   # app + Qdrant + Redis -> http://localhost:8000
 ```
 
 Single container, local FAISS store, no Qdrant/Redis:
 
 ```bash
-docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 -e VECTOR_STORE=local -e GEMINI_API_KEY=your-key -e FLASK_SECRET=$(openssl rand -hex 16) knowledge-forge
+docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 -e VECTOR_STORE=local -e GEMINI_API_KEY=your-key knowledge-forge
 ```
 
 ## Features
@@ -53,7 +53,7 @@ docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 
 
 ```mermaid
 flowchart LR
-  UI[Browser UI<br/>templates + static JS] -->|JSON API| WEB[knowledge_forge.web<br/>Flask app factory]
+  UI[Browser UI<br/>templates + static JS] -->|JSON API| WEB[knowledge_forge.web<br/>FastAPI app factory]
   WEB --> ING[ingestion<br/>web / YouTube / files]
   ING --> CH[chunking]
   CH --> KB[KnowledgeBase<br/>dedupe + hybrid search]
@@ -67,7 +67,7 @@ flowchart LR
 
 | Module | Responsibility |
 |---|---|
-| `app.py` | Thin entry point (`app = create_app()`), used by gunicorn as `app:app` |
+| `app.py` | Thin entry point (`app = create_app()`), served by gunicorn with Uvicorn workers as `app:app` |
 | `knowledge_forge/config.py` | Typed settings loaded from environment variables |
 | `knowledge_forge/web.py` | Routes, validation and error handling |
 | `knowledge_forge/ingestion.py` | URL validation, crawling, transcripts and file extraction |
@@ -84,15 +84,15 @@ git clone https://github.com/nisaral/Knowledge_forge.git
 cd Knowledge_forge
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # then fill in GEMINI_API_KEY and FLASK_SECRET
+cp .env.example .env   # then fill in GEMINI_API_KEY
 ```
 
 ## Run
 
 ```bash
-python app.py                                   # dev server on http://127.0.0.1:5000 (HOST/PORT/FLASK_DEBUG)
+python app.py                                   # dev server on http://127.0.0.1:5000 (HOST/PORT/DEBUG=true reloads)
 gunicorn -c gunicorn.conf.py app:app            # production-style
-docker compose up --build                       # app + Qdrant + Redis on :8000 (needs FLASK_SECRET in .env)
+docker compose up --build                       # app + Qdrant + Redis on :8000
 ```
 
 ## Configuration
@@ -102,7 +102,6 @@ All settings come from environment variables. `.env.example` lists them all.
 | Variable | Default | Notes |
 |---|---|---|
 | `GEMINI_API_KEY` | – | Required (`GOOGLE_API_KEY` is also accepted) |
-| `FLASK_SECRET` | random per process | Set it in production |
 | `GEN_MODEL` / `EMBED_MODEL` | `gemini-2.0-flash` / `models/gemini-embedding-001` | |
 | `EMBED_DIM` | `768` | |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `400` / `50` | In words |
@@ -136,9 +135,9 @@ All settings come from environment variables. `.env.example` lists them all.
 | `RATE_LIMIT_PER_MINUTE` | `30` | Per client IP, per worker, on LLM-backed endpoints; `0` disables |
 | `TRUSTED_PROXIES` | `0` | Number of reverse proxies whose `X-Forwarded-*` headers to trust |
 | `FAISS_NPROBE` / `QDRANT_TIMEOUT_SECONDS` | `16` / `30` | |
-| `HOST` / `PORT` / `FLASK_DEBUG` | `127.0.0.1` / `5000` / `false` | Dev server only |
+| `HOST` / `PORT` / `DEBUG` | `127.0.0.1` / `5000` / `false` | Dev server only |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `LOG_FORMAT=json` for structured logs; secrets are redacted |
-| `GUNICORN_WORKERS` / `GUNICORN_THREADS` / `GUNICORN_TIMEOUT` | `1` (`2` with Qdrant) / `8` / `180` | More than one worker requires `VECTOR_STORE=qdrant` |
+| `GUNICORN_WORKERS` / `GUNICORN_TIMEOUT` | `1` (`2` with Qdrant) / `180` | More than one worker requires `VECTOR_STORE=qdrant` |
 | `GUNICORN_GRACEFUL_TIMEOUT` / `GUNICORN_KEEPALIVE` | `30` / `5` | |
 
 ## JavaScript rendering

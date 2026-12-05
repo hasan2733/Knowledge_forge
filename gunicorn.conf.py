@@ -1,4 +1,4 @@
-"""Gunicorn production configuration (all values overridable via env vars)."""
+"""Gunicorn production configuration: Uvicorn ASGI workers (all values overridable via env vars)."""
 import logging
 import os
 
@@ -14,11 +14,11 @@ if not _shared_store and workers != 1:
         "GUNICORN_WORKERS=%s ignored: VECTOR_STORE=local requires a single worker.", workers
     )
     workers = 1
-threads = int(os.environ.get("GUNICORN_THREADS", "8"))
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", "180"))
 graceful_timeout = int(os.environ.get("GUNICORN_GRACEFUL_TIMEOUT", "30"))
 keepalive = int(os.environ.get("GUNICORN_KEEPALIVE", "5"))
-worker_class = "gthread"
+# Each worker runs the FastAPI app on an event loop; blocking views use its thread pool.
+worker_class = "uvicorn_worker.UvicornWorker"
 accesslog = "-"
 errorlog = "-"
 loglevel = os.environ.get("LOG_LEVEL", "info").lower()

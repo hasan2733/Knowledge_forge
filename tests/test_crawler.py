@@ -4,6 +4,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge import config, crawler, ingestion
 from knowledge_forge.web import create_app
@@ -213,23 +214,23 @@ def test_cancel_and_retry(site, kb, monkeypatch):
 
 def test_crawl_api(site, kb):
     app = create_app(kb)
-    c = app.test_client()
+    c = TestClient(app)
     assert c.post("/api/crawl", json={"url": "http://10.0.0.5/"}).status_code == 400
     assert c.post("/api/crawl", json={"url": site, "max_pages": 0}).status_code == 400
     assert c.post("/api/crawl", json={"url": site, "include_subdomains": "yes"}).status_code == 400
     r = c.post("/api/crawl", json={"url": site + "/", "max_pages": 5, "max_depth": 1})
     assert r.status_code == 202
-    jid = r.get_json()["job"]["id"]
+    jid = r.json()["job"]["id"]
     for _ in range(100):
-        job = c.get(f"/api/crawl/{jid}").get_json()["job"]
+        job = c.get(f"/api/crawl/{jid}").json()["job"]
         if job["status"] in ("done", "failed", "cancelled"):
             break
         time.sleep(0.1)
     assert job["status"] == "done" and job["counts"]["ingested"] >= 2
-    assert any(j["id"] == jid for j in c.get("/api/crawl").get_json()["jobs"])
+    assert any(j["id"] == jid for j in c.get("/api/crawl").json()["jobs"])
     assert c.get("/api/crawl/nope").status_code == 404
-    src = c.get("/api/get-sources").get_json()["sources"]
+    src = c.get("/api/get-sources").json()["sources"]
     assert all(s["group"] == "site:127.0.0.1" for s in src)
     r = c.post("/api/delete-group", json={"group": "site:127.0.0.1"})
-    assert r.status_code == 200 and r.get_json()["removed"] > 0
+    assert r.status_code == 200 and r.json()["removed"] > 0
     assert c.post("/api/delete-group", json={"group": "site:127.0.0.1"}).status_code == 404

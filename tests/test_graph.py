@@ -1,6 +1,8 @@
 """Knowledge graph: schema validation, merging, importance, fallback, paths, views and endpoints."""
 import json
 
+from fastapi.testclient import TestClient
+
 from knowledge_forge import graph, studio
 from knowledge_forge.web import create_app
 
@@ -102,29 +104,29 @@ def test_related_sources(kb):
 
 
 def test_endpoints(kb, monkeypatch):
-    app = create_app(kb).test_client()
+    app = TestClient(create_app(kb))
     assert app.post("/api/graph", json={}).status_code == 422
     load(kb)
     fake_llm(monkeypatch, EXTRACTION)
     r = app.post("/api/graph", json={"include_map": True})
-    body = r.get_json()
+    body = r.json()
     assert r.status_code == 200 and body["nodes"] and body["mermaid_code"].startswith("graph LR")
     assert app.post("/api/graph", json={"max_nodes": 1}).status_code == 400
-    r = app.post("/api/connect", json={"a": "French Revolution", "b": "Waterloo"}).get_json()
+    r = app.post("/api/connect", json={"a": "French Revolution", "b": "Waterloo"}).json()
     assert r["paths"][0]["names"][1] == "Napoleon Bonaparte" and r["explanation"]
     assert app.post("/api/connect", json={"a": "Mars", "b": "Waterloo"}).status_code == 404
     assert app.post("/api/connect", json={"a": "x"}).status_code == 400
-    assert app.post("/api/glossary", json={}).get_json()["terms"]
+    assert app.post("/api/glossary", json={}).json()["terms"]
     assert app.post("/api/concept-map", json={}).status_code == 200
-    assert app.post("/api/timeline", json={"sources": ["nap.txt"]}).get_json()["events"][0]["year"] == 1804
-    assert app.post("/api/related-sources", json={"source": "rev.txt"}).get_json()["related"]
+    assert app.post("/api/timeline", json={"sources": ["nap.txt"]}).json()["events"][0]["year"] == 1804
+    assert app.post("/api/related-sources", json={"source": "rev.txt"}).json()["related"]
     assert app.post("/api/related-sources", json={"source": "zz"}).status_code == 404
     fake_llm(monkeypatch, {"sources": [{"n": 1, "summary": "About the revolution."}], "overall": "History and biology.",
                            "key_topics": ["napoleon"]})
-    r = app.post("/api/overview", json={}).get_json()
+    r = app.post("/api/overview", json={}).json()
     assert r["overall"] == "History and biology." and r["sources"][0]["summary"] and r["sources"][0]["key_topics"]
     fake_llm(monkeypatch, "bad")
     r = app.post("/api/overview", json={"groups": ["none"]})
     assert r.status_code == 400
-    r = app.post("/api/overview", json={}).get_json()
+    r = app.post("/api/overview", json={}).json()
     assert r["fallback"] and r["key_topics"]

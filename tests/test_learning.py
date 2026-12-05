@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge import learning, studio
 from knowledge_forge.errors import ValidationError
@@ -9,8 +10,8 @@ from knowledge_forge.web import create_app
 
 GRAPH = {
     "nodes": [
-        {"id": "backprop", "name": "Backpropagation", "type": "Concept", "description": "Computes gradients layer by layer.",
-         "aliases": [], "importance": 1.0},
+        {"id": "backprop", "name": "Backpropagation", "type": "Concept",
+         "description": "Computes gradients layer by layer.", "aliases": [], "importance": 1.0},
         {"id": "gradient", "name": "Gradient", "type": "Concept", "description": "Vector of partial derivatives.",
          "aliases": [], "importance": 0.8},
         {"id": "chain rule", "name": "Chain rule", "type": "Concept", "description": "Derivative of a composition.",
@@ -167,21 +168,21 @@ def test_learn_endpoints_flow(kb, monkeypatch):
 
     monkeypatch.setattr(graph, "build_graph", lambda *a, **k: GRAPH)
     fake_llm(monkeypatch, "bad")
-    c = create_app(kb).test_client()
+    c = TestClient(create_app(kb))
     who = {"learner": "abcdef123456"}
     assert c.post("/api/learn/plan", json={}).status_code == 400
-    plan = c.post("/api/learn/plan", json=who).get_json()
+    plan = c.post("/api/learn/plan", json=who).json()
     assert plan["success"] and plan["items"][0]["concept"] == "chain rule" and plan["total"] == 3
-    lesson = c.post("/api/learn/lesson", json={**who, "concept": "chain rule"}).get_json()
+    lesson = c.post("/api/learn/lesson", json={**who, "concept": "chain rule"}).json()
     assert lesson["success"] and lesson["questions"]
     q = lesson["questions"][0]
     given = q["answer"] if q["type"] == "mcq" else q["answer"]
-    ans = c.post("/api/learn/answer", json={**who, "concept": "chain rule", "question": q, "given": given}).get_json()
+    ans = c.post("/api/learn/answer", json={**who, "concept": "chain rule", "question": q, "given": given}).json()
     assert ans["correct"] and ans["mastery"] > learning.P_INIT
-    done = c.post("/api/learn/complete", json={**who, "concept": "chain rule", "correct": 1, "total": 1}).get_json()
+    done = c.post("/api/learn/complete", json={**who, "concept": "chain rule", "correct": 1, "total": 1}).json()
     assert done["interval_days"] == 1.0
     assert c.post("/api/learn/complete", json={**who, "concept": "x", "correct": 2, "total": 1}).status_code == 400
-    prog = c.post("/api/learn/progress", json=who).get_json()
+    prog = c.post("/api/learn/progress", json=who).json()
     assert prog["learning"] == 1 and prog["new"] == 2
     assert c.post("/api/learn/lesson", json={**who, "concept": "nope"}).status_code == 404
-    assert c.post("/api/learn/reset", json=who).get_json()["success"]
+    assert c.post("/api/learn/reset", json=who).json()["success"]

@@ -26,7 +26,6 @@ def isolated_env(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("FLASK_SECRET", "test-secret")
     monkeypatch.setenv("VECTOR_STORE", "local")
     monkeypatch.setenv("EMBED_DIM", str(DIM))
     monkeypatch.setenv("RERANK", "false")

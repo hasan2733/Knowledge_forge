@@ -4,6 +4,7 @@ import logging
 import os
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge import cache, config, llm, web
 from knowledge_forge.errors import RateLimitError
@@ -22,8 +23,7 @@ def hkb(fake_embed):
 def hclient(hkb, monkeypatch):
     monkeypatch.setattr(web, "generate_content", lambda prompt, **_k: "Light becomes sugar [1].")
     app = web.create_app(kb=hkb)
-    app.config["TESTING"] = True
-    return app.test_client()
+    return TestClient(app)
 
 
 def _seed(kb):
@@ -87,7 +87,7 @@ def test_unknown_source_scope_is_404(hclient, hkb):
 
 def test_citations_mark_cited_and_grounded(hclient, hkb):
     _seed(hkb)
-    data = hclient.post("/api/ask-question", json={"question": "light"}).get_json()
+    data = hclient.post("/api/ask-question", json={"question": "light"}).json()
     assert data["sources"][0]["cited"] is True
     assert data["grounded"] is True
 
@@ -98,7 +98,7 @@ def test_rate_limiter_returns_429(monkeypatch, fake_embed):
     monkeypatch.setattr(web, "generate_content", lambda prompt, **_k: "ok")
     kb = KnowledgeBase()
     _seed(kb)
-    c = web.create_app(kb=kb).test_client()
+    c = TestClient(web.create_app(kb=kb))
     codes = [c.post("/api/ask-question", json={"question": "light"}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
 
@@ -124,8 +124,8 @@ def test_chat_stream_emits_meta_tokens_done(hclient, hkb, monkeypatch):
     _seed(hkb)
     monkeypatch.setattr(web, "stream_content", lambda prompt, **_k: iter(["Sugar ", "[1]."]))
     r = hclient.post("/api/chat/stream", json={"message": "light?"})
-    assert r.status_code == 200 and r.mimetype == "text/event-stream"
-    events = _events(r.get_data(as_text=True))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+    events = _events(r.text)
     assert [e for e, _ in events] == ["meta", "token", "token", "done"]
     assert events[-1][1]["answer"] == "Sugar [1]." and events[-1][1]["grounded"]
 
@@ -140,7 +140,7 @@ def test_chat_stream_reports_midstream_error(hclient, hkb, monkeypatch):
         raise LLMError("The AI service is unavailable.")
 
     monkeypatch.setattr(web, "stream_content", broken)
-    events = _events(hclient.post("/api/chat/stream", json={"message": "x"}).get_data(as_text=True))
+    events = _events(hclient.post("/api/chat/stream", json={"message": "x"}).text)
     assert events[-1][0] == "error" and events[-1][1]["status"] == 502
 
 
@@ -149,7 +149,7 @@ def test_quiz_tool_returns_structured_questions(hclient, hkb, monkeypatch):
     raw = json.dumps({"questions": [{"question": "What makes sugar?", "options": ["Roots", "Light", "Rocks"],
                                      "answer": "B", "explanation": "Photosynthesis [1]."}]})
     monkeypatch.setattr(web, "generate_content", lambda prompt, **_k: raw)
-    data = hclient.post("/api/generate-tool-content", json={"tool": "quiz", "topic": "light"}).get_json()
+    data = hclient.post("/api/generate-tool-content", json={"tool": "quiz", "topic": "light"}).json()
     assert data["content"][0]["answer"] == 1 and len(data["content"][0]["options"]) == 3
     alias = hclient.post("/api/generate-tool-content", json={"tool": "mock_test", "topic": "light"})
     assert alias.status_code == 200
@@ -159,15 +159,14 @@ def test_structured_tool_repairs_bad_json_once(hclient, hkb, monkeypatch):
     _seed(hkb)
     replies = iter(["not json at all", '[{"question": "Q", "answer": "A"}]'])
     monkeypatch.setattr(web, "generate_content", lambda prompt, **_k: next(replies))
-    data = hclient.post("/api/generate-tool-content", json={"tool": "flashcards", "topic": "x"}).get_json()
+    data = hclient.post("/api/generate-tool-content", json={"tool": "flashcards", "topic": "x"}).json()
     assert data["content"] == [{"question": "Q", "answer": "A"}]
 
 
 def test_upload_rejects_disguised_binary(hclient):
     import io
 
-    r = hclient.post("/api/upload-file", data={"file": (io.BytesIO(b"MZ\x90\x00binary"), "notes.pdf")},
-                     content_type="multipart/form-data")
+    r = hclient.post("/api/upload-file", files={"file": ("notes.pdf", io.BytesIO(b"MZ\x90\x00binary"))})
     assert r.status_code in (400, 415, 422)
 
 

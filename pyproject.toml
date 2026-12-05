@@ -1,7 +1,7 @@
 [project]
 name = "knowledge-forge"
 version = "2.1.0"
-description = "Hybrid-search RAG learning assistant built on Flask and Gemini."
+description = "Hybrid-search RAG learning assistant built on FastAPI and Gemini."
 requires-python = ">=3.10"
 license = { text = "MIT" }
 

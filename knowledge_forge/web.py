@@ -1,4 +1,9 @@
-"""Flask application factory and JSON API for KnowledgeForge."""
+"""FastAPI application factory and JSON API for KnowledgeForge.
+
+Views are plain synchronous functions (the retrieval, embedding and Gemini clients all block),
+so each request is parsed asynchronously, then its view runs in the thread pool with the parsed
+body available through :func:`_req`. Interactive API docs are served at ``/docs``.
+"""
 from __future__ import annotations
 
 import base64
@@ -7,21 +12,29 @@ import io
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
 from collections import defaultdict, deque
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 import numpy as np
-from flask import Flask, Response, g, jsonify, render_template, request, stream_with_context
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from knowledge_forge import __version__, js_render, studio
+from knowledge_forge import __version__, js_render, learning, studio
 from knowledge_forge import create as create_mod
 from knowledge_forge import graph as graph_mod
-from knowledge_forge import learning
 from knowledge_forge.cache import redis_health_check
 from knowledge_forge.chunking import content_hash, normalize_text
-from knowledge_forge.config import flask_secret, get_settings
+from knowledge_forge.config import get_settings
 from knowledge_forge.crawler import get_crawl_manager, store_text
 from knowledge_forge.errors import (
     MISSING_KEY_MESSAGE,
@@ -86,13 +99,44 @@ _VALIDATORS = {
 }
 
 
+# ─── Request context ────────────────────────────────────────────────────────
+@dataclass
+class Upload:
+    filename: str
+    mimetype: str
+    data: bytes
+
+    def read(self, n: int = -1) -> bytes:
+        return self.data if n < 0 else self.data[:n]
+
+
+@dataclass
+class RequestContext:
+    """What a synchronous view needs from the request, read up front on the event loop."""
+    json: object = None
+    files: dict = field(default_factory=dict)
+    remote_addr: str = "unknown"
+    limiter: RateLimiter | None = None
+
+
+_request_ctx: ContextVar[RequestContext] = ContextVar("kf_request")
+
+
+def _req() -> RequestContext:
+    return _request_ctx.get()
+
+
+def jsonify(payload) -> JSONResponse:
+    return JSONResponse(payload)
+
+
 # ─── Helpers ────────────────────────────────────────────────────────────────
 def _error(message: str, status: int):
     return jsonify({"success": False, "message": message}), status
 
 
 def _json_body() -> dict:
-    data = request.get_json(silent=True)
+    data = _req().json
     if not isinstance(data, dict):
         raise ValidationError("Invalid or missing JSON body.")
     return data
@@ -187,10 +231,9 @@ def api_endpoint(fn=None, *, limited: bool = False):
         @functools.wraps(view)
         def wrapper(*args, **kwargs):
             try:
-                if limited:
-                    from flask import current_app
-
-                    current_app.extensions["kf_rate_limiter"].check(request.remote_addr or "unknown")
+                ctx = _req()
+                if limited and ctx.limiter is not None:
+                    ctx.limiter.check(ctx.remote_addr or "unknown")
                 return view(*args, **kwargs)
             except KnowledgeForgeError as exc:
                 if exc.status >= 500:
@@ -340,28 +383,51 @@ def _sse(event: str, data) -> str:
 
 
 # ─── Application factory ────────────────────────────────────────────────────
-def create_app(kb: KnowledgeBase | None = None) -> Flask:
+async def _read_request(request: Request, limiter, max_bytes: int) -> RequestContext:
+    ctx = RequestContext(remote_addr=request.client.host if request.client else "unknown", limiter=limiter)
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return ctx
+    ctype = request.headers.get("content-type", "")
+    if ctype.startswith("multipart/form-data"):
+        form = await request.form(max_files=4, max_fields=50)
+        for key, value in form.multi_items():
+            if hasattr(value, "read") and getattr(value, "filename", None) is not None:
+                data = await value.read(max_bytes + 1)
+                ctx.files[key] = Upload(value.filename or "", value.content_type or "", data)
+    elif "json" in ctype:
+        try:
+            ctx.json = json.loads(await request.body() or b"null")
+        except ValueError:
+            ctx.json = None
+    return ctx
+
+
+def _to_response(result) -> Response:
+    if isinstance(result, tuple):
+        resp, status = result
+        resp.status_code = status
+        return resp
+    return result
+
+
+def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
     settings = get_settings()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    app = Flask(
-        __name__,
-        template_folder=os.path.join(root, "templates"),
-        static_folder=os.path.join(root, "static"),
-    )
-    app.secret_key = flask_secret(settings)
-    app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_bytes
-    app.config["JSON_SORT_KEYS"] = False
-    app.json.sort_keys = False
-    app.extensions["kf_rate_limiter"] = RateLimiter(settings.rate_limit_per_minute)
+    app = FastAPI(title="KnowledgeForge", version=__version__,
+                  description="Retrieval-augmented study companion with a proactive tutor.")
+    templates = Environment(loader=FileSystemLoader(os.path.join(root, "templates")),
+                            autoescape=select_autoescape(["html"]))
+    app.mount("/static", StaticFiles(directory=os.path.join(root, "static")), name="static")
+    limiter = RateLimiter(settings.rate_limit_per_minute)
+    app.state.rate_limiter = limiter
     if settings.trusted_proxies:
-        from werkzeug.middleware.proxy_fix import ProxyFix
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=settings.trusted_proxies, x_proto=settings.trusted_proxies)
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
     if settings.cors_origins:
-        from flask_cors import CORS
-
-        CORS(app, resources={r"/api/*": {"origins": list(settings.cors_origins)}})
+        app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"],
+                           allow_headers=["*"])
 
     if not settings.gemini_configured:
         logger.warning(MISSING_KEY_MESSAGE)
@@ -369,63 +435,81 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
     def get_kb() -> KnowledgeBase:
         return kb if kb is not None else get_knowledge_base()
 
-    app.extensions["kf_get_kb"] = get_kb
+    app.state.get_kb = get_kb
 
-    @app.before_request
-    def start_timer():
-        g.request_id = request.headers.get("X-Request-ID", "")[:64] or uuid.uuid4().hex[:12]
-        g.started = time.perf_counter()
+    def route(path: str, methods=("GET",)):
+        """Register a synchronous view; ``<name>`` path segments become path parameters."""
+        def decorate(view):
+            async def endpoint(request: Request):
+                length = request.headers.get("content-length", "")
+                if length.isdigit() and int(length) > settings.max_upload_bytes + 64 * 1024:
+                    return _to_response(_error(f"File too large. The limit is {settings.max_upload_mb} MB.", 413))
+                ctx = await _read_request(request, limiter, settings.max_upload_bytes)
 
-    @app.after_request
-    def security_headers(resp):
+                def run():
+                    token = _request_ctx.set(ctx)
+                    try:
+                        return view(**request.path_params)
+                    finally:
+                        _request_ctx.reset(token)
+
+                return _to_response(await run_in_threadpool(run))
+
+            endpoint.__name__ = view.__name__
+            endpoint.__doc__ = view.__doc__
+            api_path = re.sub(r"<(\w+)>", r"{\1}", path)
+            app.add_api_route(api_path, endpoint, methods=list(methods), name=f"{view.__name__}_{'_'.join(methods)}",
+                              include_in_schema=api_path.startswith("/api/"))
+            return view
+        return decorate
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID", "")[:64] or uuid.uuid4().hex[:12]
+        started = time.perf_counter()
+        resp = await call_next(request)
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
-        resp.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; "
-            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-        )
-        resp.headers["X-Request-ID"] = g.get("request_id", "")
-        if request.path.startswith("/api/"):
+        if not request.url.path.startswith(("/docs", "/redoc")):  # the docs UI loads its assets from a CDN
+            resp.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; "
+                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            )
+        resp.headers["X-Request-ID"] = request_id
+        if request.url.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")
             logger.info(
-                "%s %s -> %s", request.method, request.path, resp.status_code,
+                "%s %s -> %s", request.method, request.url.path, resp.status_code,
                 extra={
-                    "request_id": g.get("request_id"), "path": request.path, "status": resp.status_code,
-                    "duration_ms": round((time.perf_counter() - g.get("started", time.perf_counter())) * 1000, 1),
+                    "request_id": request_id, "path": request.url.path, "status": resp.status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 },
             )
         return resp
 
-    @app.errorhandler(413)
-    def too_large(_exc):
-        return _error(f"File too large. The limit is {settings.max_upload_mb} MB.", 413)
-
-    @app.errorhandler(404)
-    def not_found(_exc):
-        return _error("Endpoint not found.", 404)
-
-    @app.errorhandler(405)
-    def bad_method(_exc):
-        return _error("Method not allowed.", 405)
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_request, exc):
+        message = {404: "Endpoint not found.", 405: "Method not allowed."}.get(exc.status_code, str(exc.detail))
+        return JSONResponse({"success": False, "message": message}, status_code=exc.status_code)
 
     # ── Pages & status ──────────────────────────────────────────────────────
-    @app.route("/")
+    @route("/")
     def index():
-        return render_template(
-            "index.html", version=__version__, max_upload_mb=settings.max_upload_mb,
+        return HTMLResponse(templates.get_template("index.html").render(
+            version=__version__, max_upload_mb=settings.max_upload_mb,
             max_question_chars=settings.max_question_chars, crawl_max_pages=settings.crawl_site_max_pages,
             crawl_default_pages=settings.crawl_site_default_pages, crawl_max_depth=settings.crawl_site_max_depth,
-        )
+        ))
 
-    @app.route("/api/health")
+    @route("/api/health")
     def health():
         # Liveness only: no external calls, so a slow Gemini/Qdrant never fails it.
         return jsonify({"status": "ok", "service": "knowledgeforge", "version": __version__})
 
-    @app.route("/api/ready")
+    @route("/api/ready")
     def ready():
         configured = get_settings().gemini_configured
         vector_ok = get_kb().health_check()
@@ -441,7 +525,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         }), 200 if all_ready else 503
 
     # ── Knowledge base management ──────────────────────────────────────────
-    @app.route("/api/get-sources")
+    @route("/api/get-sources")
     @api_endpoint
     def get_sources():
         k = get_kb()
@@ -453,7 +537,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             "render_js": js_render.status(),
         })
 
-    @app.route("/api/delete-source", methods=["POST"])
+    @route("/api/delete-source", methods=("POST",))
     @api_endpoint
     def delete_source():
         source = _required_str(_json_body(), "source", "Source", get_settings().source_name_max_chars)
@@ -462,14 +546,14 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             return _error("Source not found.", 404)
         return jsonify({"success": True, "message": f"Removed {removed} chunks.", "removed": removed})
 
-    @app.route("/api/clear-data", methods=["POST"])
+    @route("/api/clear-data", methods=("POST",))
     @api_endpoint
     def clear_data():
         get_kb().clear()
         return jsonify({"success": True, "message": "Knowledge base cleared."})
 
     # ── Ingestion ───────────────────────────────────────────────────────────
-    @app.route("/api/add-content", methods=["POST"])
+    @route("/api/add-content", methods=("POST",))
     @api_endpoint(limited=True)
     def add_content():
         data = _json_body()
@@ -487,10 +571,10 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             label = _note_label(source, _opt_str(data, "title", 200))
         return _ingest(get_kb(), text, label[: get_settings().source_name_max_chars], effective_type)
 
-    @app.route("/api/upload-file", methods=["POST"])
+    @route("/api/upload-file", methods=("POST",))
     @api_endpoint(limited=True)
     def upload_file():
-        f = request.files.get("file")
+        f = _req().files.get("file")
         if not f or not f.filename:
             raise ValidationError("No file provided.")
         filename = safe_filename(f.filename)
@@ -523,12 +607,12 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
 
     # ── Q&A and chat ────────────────────────────────────────────────────────
     # ── Whole-site crawl ───────────────────────────────────────────────────
-    @app.route("/api/crawl", methods=["GET"])
+    @route("/api/crawl", methods=("GET",))
     @api_endpoint
     def crawl_list():
         return jsonify({"success": True, "jobs": get_crawl_manager().list()})
 
-    @app.route("/api/crawl", methods=["POST"])
+    @route("/api/crawl", methods=("POST",))
     @api_endpoint(limited=True)
     def crawl_start():
         data = _json_body()
@@ -551,23 +635,23 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         )
         return jsonify({"success": True, "job": job.snapshot()}), 202
 
-    @app.route("/api/crawl/<job_id>", methods=["GET"])
+    @route("/api/crawl/<job_id>", methods=("GET",))
     @api_endpoint
     def crawl_status(job_id):
         return jsonify({"success": True, "job": get_crawl_manager().get(job_id[:40]).snapshot()})
 
-    @app.route("/api/crawl/<job_id>/cancel", methods=["POST"])
+    @route("/api/crawl/<job_id>/cancel", methods=("POST",))
     @api_endpoint
     def crawl_cancel(job_id):
         job = get_crawl_manager().get(job_id[:40])
         job.cancel()
         return jsonify({"success": True, "job": job.snapshot(include_pages=False)})
 
-    @app.route("/api/crawl/<job_id>/retry", methods=["POST"])
+    @route("/api/crawl/<job_id>/retry", methods=("POST",))
     @api_endpoint(limited=True)
     def crawl_retry(job_id):
         job = get_crawl_manager().get(job_id[:40])
-        data = request.get_json(silent=True) or {}
+        data = _req().json or {}
         urls = data.get("urls") if isinstance(data, dict) else None
         if urls is not None and (not isinstance(urls, list) or not all(isinstance(u, str) for u in urls)):
             raise ValidationError("'urls' must be a list of strings.")
@@ -576,7 +660,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             return _error("Nothing to retry.", 400)
         return jsonify({"success": True, "retrying": n, "job": job.snapshot(include_pages=False)})
 
-    @app.route("/api/delete-group", methods=["POST"])
+    @route("/api/delete-group", methods=("POST",))
     @api_endpoint
     def delete_group():
         group = _required_str(_json_body(), "group", "Group", 300)
@@ -587,7 +671,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
                         "message": f"Removed {sources} pages ({removed} chunks)."})
 
     # ── Search tab ─────────────────────────────────────────────────────────
-    @app.route("/api/search", methods=["POST"])
+    @route("/api/search", methods=("POST",))
     @api_endpoint(limited=True)
     def search_api():
         data = _json_body()
@@ -612,7 +696,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         result = search_kb(k_base, query, k=k, per_page=per_page, **filters)
         return jsonify({"success": True, **result})
 
-    @app.route("/api/ask-question", methods=["POST"])
+    @route("/api/ask-question", methods=("POST",))
     @api_endpoint(limited=True)
     def ask_question():
         data = _json_body()
@@ -642,7 +726,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         hits = k.hybrid_search(message, source_filter=source) if k.count() else []
         return message, hits, chat_prompt(message, hits, history)
 
-    @app.route("/api/chat", methods=["POST"])
+    @route("/api/chat", methods=("POST",))
     @api_endpoint(limited=True)
     def chat():
         message, hits, prompt = _chat_inputs()
@@ -653,7 +737,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             "grounded": any(c["cited"] for c in cites),
         })
 
-    @app.route("/api/chat/stream", methods=["POST"])
+    @route("/api/chat/stream", methods=("POST",))
     @api_endpoint(limited=True)
     def chat_stream():
         """Server-sent events: ``meta`` (citations), many ``token``, then ``done`` or ``error``."""
@@ -678,19 +762,19 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             cites = _citations(hits, answer)
             yield _sse("done", {"answer": answer, "sources": cites, "grounded": any(c["cited"] for c in cites)})
 
-        return Response(
-            stream_with_context(events()),
-            mimetype="text/event-stream",
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
-    @app.route("/api/chat/clear", methods=["POST"])
+    @route("/api/chat/clear", methods=("POST",))
     def clear_chat():
         # History lives in the browser; kept for backwards compatibility.
         return jsonify({"success": True, "message": "Chat history cleared."})
 
     # ── Learning tools ─────────────────────────────────────────────────────
-    @app.route("/api/summarize", methods=["POST"])
+    @route("/api/summarize", methods=("POST",))
     @api_endpoint(limited=True)
     def summarize():
         k = get_kb()
@@ -707,7 +791,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             "content": generate_content(summary_prompt(text), system=SYSTEM_INSTRUCTION),
         })
 
-    @app.route("/api/generate-tool-content", methods=["POST"])
+    @route("/api/generate-tool-content", methods=("POST",))
     @api_endpoint(limited=True)
     def generate_tool_content():
         data = _json_body()
@@ -737,7 +821,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             payload["content"] = generate_content(prompt, system=SYSTEM_INSTRUCTION)
         return jsonify(payload)
 
-    @app.route("/api/extract-entities", methods=["POST"])
+    @route("/api/extract-entities", methods=("POST",))
     @api_endpoint(limited=True)
     def extract_entities():
         k = get_kb()
@@ -764,7 +848,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         return jsonify({"success": True, "entities": clean})
 
     # ── Create hub: storyboard + flashcards ───────────────────────────────
-    @app.route("/api/storyboard", methods=["POST"])
+    @route("/api/storyboard", methods=("POST",))
     @api_endpoint(limited=True)
     def storyboard():
         data = _json_body()
@@ -780,7 +864,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             return _error("No relevant content found for this storyboard. Try another topic or add sources.", 404)
         return jsonify({"success": True, **result})
 
-    @app.route("/api/storyboard/frame", methods=["POST"])
+    @route("/api/storyboard/frame", methods=("POST",))
     @api_endpoint(limited=True)
     def storyboard_frame():
         data = _json_body()
@@ -801,7 +885,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             return _error("No relevant content found for this frame.", 404)
         return jsonify({"success": True, "index": index, **result})
 
-    @app.route("/api/flashcards", methods=["POST"])
+    @route("/api/flashcards", methods=("POST",))
     @api_endpoint(limited=True)
     def flashcards():
         data = _json_body()
@@ -833,7 +917,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             raise NotFoundError("No entities found in this content.")
         return k, scope, g_
 
-    @app.route("/api/graph", methods=["POST"])
+    @route("/api/graph", methods=("POST",))
     @api_endpoint(limited=True)
     def graph():
         data = _json_body()
@@ -843,19 +927,19 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             payload["mermaid_code"] = graph_mod.concept_map(g_)
         return jsonify(payload)
 
-    @app.route("/api/glossary", methods=["POST"])
+    @route("/api/glossary", methods=("POST",))
     @api_endpoint(limited=True)
     def glossary():
         _, _, g_ = _graph_from(_json_body())
         return jsonify({"success": True, "terms": graph_mod.glossary(g_), "fallback": g_["fallback"]})
 
-    @app.route("/api/concept-map", methods=["POST"])
+    @route("/api/concept-map", methods=("POST",))
     @api_endpoint(limited=True)
     def concept_map():
         _, _, g_ = _graph_from(_json_body())
         return jsonify({"success": True, "mermaid_code": graph_mod.concept_map(g_), "fallback": g_["fallback"]})
 
-    @app.route("/api/timeline", methods=["POST"])
+    @route("/api/timeline", methods=("POST",))
     @api_endpoint(limited=True)
     def timeline():
         k = get_kb()
@@ -863,7 +947,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         _need_content(k)
         return jsonify({"success": True, "events": graph_mod.timeline(k, scope)})
 
-    @app.route("/api/connect", methods=["POST"])
+    @route("/api/connect", methods=("POST",))
     @api_endpoint(limited=True)
     def connect():
         data = _json_body()
@@ -895,7 +979,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         return jsonify({"success": True, "from": na["name"], "to": nb["name"], "paths": out,
                         "explanation": explanation, "fallback": fallback})
 
-    @app.route("/api/related-sources", methods=["POST"])
+    @route("/api/related-sources", methods=("POST",))
     @api_endpoint(limited=True)
     def related_sources():
         data = _json_body()
@@ -906,7 +990,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         return jsonify({"success": True, "source": source,
                         "related": graph_mod.related_sources(k, source, _opt_int(data, "k", 5, 1, 20))})
 
-    @app.route("/api/overview", methods=["POST"])
+    @route("/api/overview", methods=("POST",))
     @api_endpoint(limited=True)
     def overview():
         """Whole-KB summary plus a short summary and key topics per source."""
@@ -971,7 +1055,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         cid = _required_str(data, "concept", "Concept", 200)
         return cid
 
-    @app.route("/api/learn/plan", methods=["POST"])
+    @route("/api/learn/plan", methods=("POST",))
     @api_endpoint(limited=True)
     def learn_plan():
         data = _json_body()
@@ -984,7 +1068,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
                         "progress": {k: prog[k] for k in ("mastered", "learning", "new", "due", "streak")},
                         "total": len(path["order"]), "fallback": path["fallback"]})
 
-    @app.route("/api/learn/lesson", methods=["POST"])
+    @route("/api/learn/lesson", methods=("POST",))
     @api_endpoint(limited=True)
     def learn_lesson():
         data = _json_body()
@@ -994,7 +1078,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
                                        mode=mode, deeper=_opt_bool(data, "deeper", False))
         return jsonify({"success": True, **lesson})
 
-    @app.route("/api/learn/answer", methods=["POST"])
+    @route("/api/learn/answer", methods=("POST",))
     @api_endpoint(limited=True)
     def learn_answer():
         data = _json_body()
@@ -1010,7 +1094,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         learning.save_learner(learner, state)
         return jsonify({"success": True, **result, "mastery": s["p"], "label": learning.mastery_label(s["p"])})
 
-    @app.route("/api/learn/complete", methods=["POST"])
+    @route("/api/learn/complete", methods=("POST",))
     @api_endpoint
     def learn_complete():
         data = _json_body()
@@ -1026,7 +1110,7 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         return jsonify({"success": True, "due": s["due"], "interval_days": s["interval"], "mastery": s["p"],
                         "label": learning.mastery_label(s["p"])})
 
-    @app.route("/api/learn/progress", methods=["POST"])
+    @route("/api/learn/progress", methods=("POST",))
     @api_endpoint(limited=True)
     def learn_progress():
         data = _json_body()
@@ -1034,13 +1118,13 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
         return jsonify({"success": True, **learning.progress(path, learning.load_learner(learner)),
                         "fallback": path["fallback"]})
 
-    @app.route("/api/learn/reset", methods=["POST"])
+    @route("/api/learn/reset", methods=("POST",))
     @api_endpoint
     def learn_reset():
         learning.reset_learner(learning.check_learner_id(_json_body().get("learner")))
         return jsonify({"success": True, "message": "Your progress was reset."})
 
-    @app.route("/api/cluster-topics", methods=["GET"])
+    @route("/api/cluster-topics", methods=("GET",))
     @api_endpoint(limited=True)
     def cluster_topics():
         k = get_kb()

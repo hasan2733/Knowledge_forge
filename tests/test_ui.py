@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge.web import create_app
 
@@ -14,13 +15,13 @@ FEATURE_JS = ("app.js", "sm2.js", "crawl.js", "search.js", "create.js", "graph.j
 
 @pytest.fixture
 def client(kb):
-    return create_app(kb).test_client()
+    return TestClient(create_app(kb))
 
 
 def test_index_has_all_views_and_crawl_limits(client):
     res = client.get("/")
     assert res.status_code == 200
-    html = res.get_data(as_text=True)
+    html = res.text
     for view in ("chat", "search", "create", "graph", "tools", "insights"):
         assert f'data-view-pane="{view}"' in html
     for ident in ("form-site", "crawl-jobs", "search-form", "create-form", "graph-out", "sb-frames", "fc-count"):
@@ -36,7 +37,7 @@ def test_index_has_all_views_and_crawl_limits(client):
 def test_static_scripts_served(client, name):
     res = client.get(f"/static/{name}")
     assert res.status_code == 200
-    assert len(res.data) > 500
+    assert len(res.content) > 500
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")

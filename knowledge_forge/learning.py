@@ -144,7 +144,8 @@ def topo_order(ids: list[str], req: dict[str, set[str]], weight: dict[str, float
 def study_path(graph: dict) -> dict:
     """Concepts, cycle-free prerequisites and a study order. Cached per graph."""
     concepts = concepts_of(graph)
-    key = tuple(c["id"] for c in concepts) + tuple(sorted((e["source"], e["target"], e["label"]) for e in graph["edges"]))
+    edges = sorted((e["source"], e["target"], e["label"]) for e in graph["edges"])
+    key = [c["id"] for c in concepts] + [list(e) for e in edges]
     digest = hashlib.sha1(json.dumps(key).encode()).hexdigest()
     with _prereq_lock:
         if digest in _prereq_cache:
@@ -315,7 +316,8 @@ def plan_block(path: dict, data: dict, minutes: int = 30, now: float | None = No
             continue
         if all(mastery(data, p) >= READY for p in req.get(cid, [])):
             before = [names[p] for p in req.get(cid, [])]
-            reason = f"Next in your path. Builds on {', '.join(before[:3])}." if before else "A starting point: nothing comes before it."
+            reason = (f"Next in your path. Builds on {', '.join(before[:3])}." if before
+                      else "A starting point: nothing comes before it.")
             if not add(cid, "learn", reason):
                 break
     return items
@@ -491,8 +493,8 @@ def grade(question: dict, given) -> dict:
     if question.get("type") == "mcq":
         try:
             ok = int(given) == int(question["answer"])
-        except (TypeError, ValueError, KeyError):
-            raise ValidationError("Pick one of the options.")
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValidationError("Pick one of the options.") from exc
         return {"correct": ok, "feedback": question.get("explanation", ""), "method": "exact"}
     given = studio.text_field(given, 1000)
     if not given:

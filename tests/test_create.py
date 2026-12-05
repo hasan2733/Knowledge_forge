@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge import create, studio
 from knowledge_forge.errors import LLMError
@@ -116,12 +117,12 @@ def test_flashcards_validation_and_fallback(kb, monkeypatch):
 
 
 def test_endpoints(kb, monkeypatch):
-    app = create_app(kb).test_client()
+    app = TestClient(create_app(kb))
     assert app.post("/api/flashcards", json={}).status_code == 422
     load(kb)
     fake_llm(monkeypatch, FRAMES)
     r = app.post("/api/storyboard", json={"topic": "light", "frames": 2})
-    assert r.status_code == 200 and len(r.get_json()["frames"]) == 2
+    assert r.status_code == 200 and len(r.json()["frames"]) == 2
     assert app.post("/api/storyboard", json={"frames": "x"}).status_code == 400
     assert app.post("/api/storyboard", json={"sources": ["nope.txt"]}).status_code == 400
     r = app.post("/api/storyboard/frame", json={"frames": [{"title": "a"}], "index": 0})
@@ -129,7 +130,7 @@ def test_endpoints(kb, monkeypatch):
     assert app.post("/api/storyboard/frame", json={"frames": "x"}).status_code == 400
     fake_llm(monkeypatch, {"cards": [{"question": "Q?", "answer": "A", "citations": [1]}]})
     r = app.post("/api/flashcards", json={"count": 3, "difficulty": "easy", "sources": ["bio.txt"]})
-    assert r.status_code == 200 and r.get_json()["cards"][0]["sources"][0]["source"] == "bio.txt"
+    assert r.status_code == 200 and r.json()["cards"][0]["sources"][0]["source"] == "bio.txt"
     assert app.post("/api/flashcards", json={"difficulty": "insane"}).status_code == 400
     assert app.post("/api/flashcards", json={"count": 500}).status_code == 400
 

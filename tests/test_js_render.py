@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import pytest
+from fastapi.testclient import TestClient
 
 from knowledge_forge import config, ingestion, js_render
 from knowledge_forge.errors import IngestionError
@@ -122,10 +123,10 @@ def test_add_content_passes_render_js_and_get_sources_reports_status(monkeypatch
 
     seen = {}
     monkeypatch.setattr(web, "ingest_text_source", lambda s, t, r=None: seen.update(r=r) or (LONG, "", "web"))
-    client = web.create_app().test_client()
+    client = TestClient(web.create_app())
     r = client.post("/api/add-content", json={"source": "https://e.com", "source_type": "web", "render_js": "auto"})
     assert r.status_code == 200 and seen["r"] == "auto"
-    assert client.get("/api/get-sources").get_json()["render_js"] == {"mode": "never", "available": False}
+    assert client.get("/api/get-sources").json()["render_js"] == {"mode": "never", "available": False}
 
 
 def test_concurrency_cap(monkeypatch):
