@@ -1,0 +1,115 @@
+{
+  "id": "intro-statistics",
+  "name": "Intro statistics",
+  "description": "The statistics you need before machine learning: mean and variance, distributions, sampling, the central limit theorem, hypothesis tests, p-values and confidence intervals.",
+  "style": "first_principles",
+  "sources": [
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Mean"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Variance"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Standard_deviation"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Probability_distribution"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Normal_distribution"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Sampling_(statistics)"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Standard_error"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Central_limit_theorem"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Statistical_hypothesis_test"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/P-value"
+    },
+    {
+      "type": "web",
+      "url": "https://en.wikipedia.org/wiki/Confidence_interval"
+    }
+  ],
+  "prerequisites": [
+    {
+      "concept": "Variance",
+      "requires": [
+        "Mean"
+      ]
+    },
+    {
+      "concept": "Standard deviation",
+      "requires": [
+        "Variance"
+      ]
+    },
+    {
+      "concept": "Normal distribution",
+      "requires": [
+        "Probability distribution",
+        "Mean",
+        "Variance"
+      ]
+    },
+    {
+      "concept": "Sampling distribution",
+      "requires": [
+        "Sampling",
+        "Probability distribution"
+      ]
+    },
+    {
+      "concept": "Standard error",
+      "requires": [
+        "Sampling distribution",
+        "Standard deviation"
+      ]
+    },
+    {
+      "concept": "Central limit theorem",
+      "requires": [
+        "Sampling distribution",
+        "Normal distribution"
+      ]
+    },
+    {
+      "concept": "Statistical hypothesis test",
+      "requires": [
+        "Sampling distribution",
+        "Probability distribution"
+      ]
+    },
+    {
+      "concept": "P-value",
+      "requires": [
+        "Statistical hypothesis test"
+      ]
+    },
+    {
+      "concept": "Confidence interval",
+      "requires": [
+        "P-value",
+        "Standard error"
+      ]
+    }
+  ]
+}
