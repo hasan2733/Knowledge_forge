@@ -168,7 +168,7 @@
     </header>
 
     <div class="banner warn" id="key-banner" hidden>
-      <strong>Gemini API key missing.</strong> Set <code>GEMINI_API_KEY</code> in your environment (see <code>.env.example</code>) and restart the server.
+      <strong>No model configured.</strong> Set <code>GEMINI_API_KEY</code>, or run locally with <code>LLM_PROVIDER=ollama</code> (see <code>.env.example</code>), then restart the server.
     </div>
 
     <!-- Chat -->
@@ -217,11 +217,12 @@
           <div class="learn-main" id="learn-main" aria-live="polite">
             <div class="state-box">
               <svg><use href="#i-path"/></svg>
-              <p>KnowledgeForge picks what to study next from your sources: reviews that are due, gaps under topics you keep missing, then new topics once what they build on is in place.</p>
+              <p>KnowledgeForge picks what to study next from your sources: reviews that are due, gaps under topics you keep missing, then new topics once what they build on is in place. Every choice it makes is shown, and you can change the order.</p>
             </div>
           </div>
           <div class="learn-side">
-            <aside class="learn-progress card" id="learn-progress" aria-label="Your progress"><p class="muted">Your study path appears here after the first plan.</p></aside>
+            <aside class="learn-progress card" id="learn-progress" aria-label="Your study path"><p class="muted">Your study path appears here after the first plan.</p></aside>
+            <section class="learn-tools card" id="learn-tools" aria-label="Ask the graph and export your data" hidden></section>
             <section class="learn-packs card" id="learn-packs" aria-label="Domain packs" hidden></section>
           </div>
         </div>

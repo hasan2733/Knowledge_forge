@@ -184,21 +184,39 @@ def edit_edge(action: str, concept: str, requires: str) -> dict:
     return data
 
 
-def apply_overrides(req: dict[str, set[str]], concepts: list[dict], overrides: dict) -> None:
-    """Apply manual links; names resolve through each concept's id, name and aliases."""
+def apply_overrides(req: dict[str, set[str]], concepts: list[dict], overrides: dict) -> set[tuple[str, str]]:
+    """Apply manual links; names resolve through each concept's id, name and aliases.
+
+    Returns the ``(concept, prerequisite)`` pairs that were added by hand."""
     lookup = {}
     for c in concepts:
         for n in [c["id"], c["name"], *c.get("aliases", [])]:
             lookup.setdefault(norm_name(n), c["id"])
+    manual = set()
     for a, b in overrides["add"]:
         a, b = lookup.get(a), lookup.get(b)
         if a and b and a != b:
             req.setdefault(a, set()).add(b)
             req.get(b, set()).discard(a)
+            manual.add((a, b))
+            manual.discard((b, a))
     for a, b in overrides["remove"]:
         a, b = lookup.get(a), lookup.get(b)
         if a and b:
             req.get(a, set()).discard(b)
+            manual.discard((a, b))
+    return manual
+
+
+def _relations(graph: dict, ids: set[str]) -> dict[str, dict]:
+    """The strongest graph relation between each pair of concepts, keyed ``"source|target"``."""
+    out: dict[str, dict] = {}
+    for e in graph["edges"]:
+        if e["source"] in ids and e["target"] in ids:
+            key = f"{e['source']}|{e['target']}"
+            if key not in out or e.get("weight", 1) > out[key]["weight"]:
+                out[key] = {"label": e["label"], "weight": e.get("weight", 1)}
+    return out
 
 
 def study_path(graph: dict) -> dict:
@@ -221,12 +239,13 @@ def study_path(graph: dict) -> dict:
         fallback = True
         req = heuristic_prereqs(graph, ids)
     req = {k: set(v) for k, v in req.items()}
-    apply_overrides(req, concepts, overrides)
+    manual = apply_overrides(req, concepts, overrides)
     weight = {c["id"]: c.get("importance", 0) for c in concepts}
     order, clean = topo_order([c["id"] for c in concepts], req, weight)
     result = {"concepts": {c["id"]: c for c in concepts}, "order": order,
               "requires": {k: sorted(v) for k, v in clean.items()}, "fallback": fallback,
-              "edited": bool(overrides["add"] or overrides["remove"])}
+              "edited": bool(overrides["add"] or overrides["remove"]),
+              "manual": sorted(f"{a}|{b}" for a, b in manual), "relations": _relations(graph, ids)}
     with _prereq_lock:
         if len(_prereq_cache) > 16:
             _prereq_cache.clear()
@@ -238,7 +257,8 @@ def dependents(path: dict, cid: str) -> list[str]:
     return [k for k, v in path["requires"].items() if cid in v]
 
 
-def _walk(path: dict, start: str, step, hops: int) -> list[tuple[str, int]]:
+def _walk(path: dict, start: str, step, hops: int) -> list[tuple[str, int, str]]:
+    """Breadth-first walk; yields ``(concept, hops away, the concept it was reached from)``."""
     seen, frontier, out = {start}, [start], []
     for hop in range(1, hops + 1):
         nxt = []
@@ -247,19 +267,30 @@ def _walk(path: dict, start: str, step, hops: int) -> list[tuple[str, int]]:
                 if n not in seen:
                     seen.add(n)
                     nxt.append(n)
-                    out.append((n, hop))
+                    out.append((n, hop, c))
         frontier = nxt
     return out
 
 
+def link_info(path: dict, concept: str, prereq: str) -> dict:
+    """Where the link "``concept`` needs ``prereq``" came from, and the graph relation behind it."""
+    rel = path.get("relations", {})
+    via = rel.get(f"{concept}|{prereq}") or rel.get(f"{prereq}|{concept}")
+    origin = ("manual" if f"{concept}|{prereq}" in path.get("manual", ())
+              else "heuristic" if path.get("fallback") else "model")
+    return {"origin": origin, "via": via["label"] if via else None, "weight": via["weight"] if via else 0}
+
+
 def neighborhood(path: dict, cid: str, data: dict, hops: int = 2) -> dict:
-    """Prerequisites and dependents up to ``hops`` links away, with the learner's mastery."""
-    def row(c, hop):
-        return {"concept": c, "name": path["concepts"][c]["name"], "hop": hop, "mastery": round(mastery(data, c), 3)}
+    """Prerequisites and dependents up to ``hops`` links away, with mastery and where each link came from."""
+    def row(c, hop, link):
+        return {"concept": c, "name": path["concepts"][c]["name"], "hop": hop, "mastery": round(mastery(data, c), 3),
+                **link}
 
     before = _walk(path, cid, lambda c: path["requires"].get(c, []), hops)
     after = _walk(path, cid, lambda c: dependents(path, c), hops)
-    return {"before": [row(c, h) for c, h in before], "after": [row(c, h) for c, h in after]}
+    return {"before": [row(c, h, link_info(path, parent, c)) for c, h, parent in before],
+            "after": [row(c, h, link_info(path, c, parent)) for c, h, parent in after]}
 
 
 def find_concept(path: dict, query: str) -> str | None:
@@ -281,7 +312,7 @@ def before_concept(path: dict, query: str, data: dict) -> dict:
     if cid is None:
         raise NotFoundError(f"'{query}' is not in your study path.")
     rank = {c: i for i, c in enumerate(path["order"])}
-    chain = sorted({c for c, _ in _walk(path, cid, lambda c: path["requires"].get(c, []), len(path["order"]))},
+    chain = sorted({c for c, *_ in _walk(path, cid, lambda c: path["requires"].get(c, []), len(path["order"]))},
                    key=lambda c: rank[c])
     rows = [{"concept": c, "name": path["concepts"][c]["name"], "mastery": round(mastery(data, c), 3),
              "ready": mastery(data, c) >= READY} for c in chain]
@@ -452,6 +483,50 @@ def plan_block(path: dict, data: dict, minutes: int = 30, now: float | None = No
     return items
 
 
+def plan_decisions(path: dict, data: dict, items: list[dict], minutes: int, now: float | None = None) -> dict:
+    """What the planner looked at and the rules it applied, so the learner can check its choice."""
+    now = now or time.time()
+    names = {cid: c["name"] for cid, c in path["concepts"].items()}
+    req = path["requires"]
+    due = [cid for cid, s in data["concepts"].items() if cid in names and s.get("due") and s["due"] <= now]
+    struggling = [cid for cid, s in data["concepts"].items()
+                  if cid in names and s["attempts"] >= 2 and s["p"] < 0.4]
+    open_, blocked, mastered = [], [], 0
+    for cid in path["order"]:
+        if mastery(data, cid) >= MASTERED:
+            mastered += 1
+            continue
+        weak = [p for p in req.get(cid, []) if mastery(data, p) < READY]
+        (blocked if weak else open_).append((cid, weak))
+    chosen = {i["concept"] for i in items}
+    waiting = [{"name": names[cid], "needs": [names[p] for p in weak][:3]} for cid, weak in blocked
+               if cid not in chosen][:4]
+    left_out = [names[cid] for cid, _ in open_ if cid not in chosen][:4]
+    return {
+        "budget_minutes": max(10, minutes), "used_minutes": sum(i["minutes"] for i in items),
+        "rules": ["Reviews that are due come first (at most 2 per block).",
+                  "Then gaps: a concept you've missed twice or more with mastery under 40% sends you back to its "
+                  "weakest prerequisite.",
+                  f"Then new concepts in study order, once every prerequisite is at least {READY:.0%} mastered.",
+                  f"A concept counts as mastered at {MASTERED:.0%}. Each block holds at most {MAX_ITEMS} items "
+                  "and fits the time you picked."],
+        "counts": {"due": len(due), "struggling": len(struggling), "ready": len(open_), "blocked": len(blocked),
+                   "mastered": mastered, "total": len(path["order"])},
+        "order_from": "your edits and the model" if path.get("manual") and not path.get("fallback")
+        else "your edits and the graph's links" if path.get("manual")
+        else "the graph's links (model unavailable)" if path.get("fallback") else "the model, checked for cycles",
+        "manual_links": len(path.get("manual", ())),
+        "waiting": waiting, "left_out": left_out,
+    }
+
+
+def log_plan(data: dict, items: list[dict], decisions: dict, now: float | None = None) -> None:
+    """Keep the last 30 plans in the learner file, so past choices can be audited and exported."""
+    entry = {"at": now or time.time(), "items": [{"name": i["name"], "kind": i["kind"]} for i in items],
+             "counts": decisions["counts"], "order_from": decisions["order_from"]}
+    data["plans"] = (data.get("plans", []) + [entry])[-30:]
+
+
 def digest(path: dict, items: list[dict]) -> str:
     """One line for the top of the session, e.g. "2 reviews due and 1 new concept. X unblocks 3 later ones." """
     if not items:
@@ -490,7 +565,8 @@ def progress(path: dict, data: dict, now: float | None = None) -> dict:
 WORD_CAPS = {"first_principles": 120, "review": 60, "socratic": 90, "teach_back": 90}
 DEEPER_CAP = 260
 LESSON_SHAPE = ('{"goal": str, "explanation": str, "example": str, "questions": [{"type": "mcq"|"recall", '
-                '"question": str, "options": [4 x str], "answer": int|str, "explanation": str}], "citations": [int]}')
+                '"question": str, "options": [4 x str], "answer": int|str, "explanation": str}], "citations": [int], '
+                '"conflicts": [{"claim": str, "passages": [int]}]}')
 _STYLE = {
     "first_principles": "Teach from first principles: start from what the learner already knows, define every term.",
     "review": "The learner has seen this before. Give a brisk refresher of the key points only.",
@@ -514,7 +590,10 @@ def lesson_prompt(concept: dict, context: str, mode: str, before: list[str], dee
         "1 short recall question with a one-sentence model answer. Return ONLY JSON: "
         '{"goal": one sentence starting with a verb, "explanation": str, "example": one concrete example from '
         'the passages, "questions": [{"type": "mcq", "question", "options": [4], "answer": int, "explanation"}, '
-        '{"type": "recall", "question", "answer": str, "explanation"}], "citations": [passage numbers]}.\n\n'
+        '{"type": "recall", "question", "answer": str, "explanation"}], "citations": [passage numbers], '
+        '"conflicts": [{"claim": what the passages disagree about, "passages": [n, m]}]}. Only list a conflict when '
+        "two passages actually contradict each other; otherwise return an empty list. Never blend contradicting "
+        "claims into one.\n\n"
         f"Passages:\n{context}"
     )
 
@@ -553,7 +632,20 @@ def validate_lesson(data, n_passages: int, cap: int) -> dict | None:
         return None
     return {"goal": studio.text_field(data.get("goal"), 200), "explanation": explanation,
             "example": _cap_words(studio.text_field(data.get("example"), 800), 70), "questions": questions[:3],
-            "citations": studio.clean_citations(data.get("citations"), n_passages, 6)}
+            "citations": studio.clean_citations(data.get("citations"), n_passages, 6),
+            "conflicts": validate_conflicts(data.get("conflicts"), n_passages)}
+
+
+def validate_conflicts(data, n_passages: int) -> list[dict]:
+    out = []
+    for c in data if isinstance(data, list) else []:
+        if not isinstance(c, dict):
+            continue
+        claim = studio.text_field(c.get("claim"), 300)
+        cited = studio.clean_citations(c.get("passages"), n_passages, 4)
+        if claim and len(cited) >= 2:
+            out.append({"claim": claim, "passages": cited})
+    return out[:3]
 
 
 def _stable_shuffle(items: list, seed: str) -> list:
@@ -611,6 +703,8 @@ def build_lesson(kb, path: dict, cid: str, data: dict, *, sources=None, mode: st
         lesson["questions"] = [teach_back_question(concept, lesson, passages)]
     for i, q in enumerate(lesson["questions"]):
         q["id"] = i
+    for c in lesson.setdefault("conflicts", []):
+        c["sources"] = sorted({passages[n - 1].get("source", "") for n in c["passages"] if 0 < n <= len(passages)})
     return {**lesson, "concept": cid, "name": concept["name"], "mode": mode, "deeper": deeper, "fallback": fallback,
             "sources": [c for c in (studio.citation(n, passages) for n in range(1, len(passages) + 1)) if c],
             "requires": [path["concepts"][p]["name"] for p in path["requires"].get(cid, [])],

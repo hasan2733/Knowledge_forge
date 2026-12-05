@@ -45,7 +45,8 @@ class NotFoundError(KnowledgeForgeError):
 
 MISSING_KEY_MESSAGE = (
     "GEMINI_API_KEY is not set. Create a key at https://aistudio.google.com/apikey and "
-    "export it (or add it to a local .env file), then restart the server."
+    "export it (or add it to a local .env file), then restart the server. To run on local models "
+    "instead, set LLM_PROVIDER=ollama."
 )
 
 

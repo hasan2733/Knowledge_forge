@@ -47,7 +47,7 @@ def test_shipped_packs_are_valid(monkeypatch):
 
 
 def test_install_endpoint_ingests_and_seeds(pack_dir, kb, monkeypatch):
-    monkeypatch.setattr(web, "ensure_gemini_configured", lambda: None)
+    monkeypatch.setattr(web, "ensure_model_configured", lambda: None)
     c = TestClient(web.create_app(kb))
     assert c.get("/api/packs").json()["packs"][0]["id"] == "tiny"
     r = c.post("/api/packs/install", json={"id": "tiny"}).json()

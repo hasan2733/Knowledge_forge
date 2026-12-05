@@ -30,9 +30,10 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from knowledge_forge import __version__, js_render, learning, studio
+from knowledge_forge import __version__, exports, js_render, learning, studio
 from knowledge_forge import create as create_mod
 from knowledge_forge import graph as graph_mod
+from knowledge_forge import ollama as ollama_mod
 from knowledge_forge import packs as packs_mod
 from knowledge_forge.cache import redis_health_check
 from knowledge_forge.chunking import content_hash, normalize_text
@@ -60,7 +61,7 @@ from knowledge_forge.ingestion import (
 from knowledge_forge.knowledge_base import KnowledgeBase, get_knowledge_base
 from knowledge_forge.llm import (
     clean_label,
-    ensure_gemini_configured,
+    ensure_model_configured,
     generate_content,
     normalize_mermaid,
     parse_json_output,
@@ -442,7 +443,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["*"],
                            allow_headers=["*"])
 
-    if not settings.gemini_configured:
+    if not settings.model_configured:
         logger.warning(MISSING_KEY_MESSAGE)
 
     def get_kb() -> KnowledgeBase:
@@ -524,13 +525,19 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
 
     @route("/api/ready")
     def ready():
-        configured = get_settings().gemini_configured
+        settings_ = get_settings()
+        configured = settings_.model_configured
+        local = ollama_mod.status() if settings_.local_models else None
+        if local is not None:
+            configured = local["reachable"] and all(local["models"].values())
         vector_ok = get_kb().health_check()
         redis_ok = redis_health_check()
         all_ready = configured and vector_ok and redis_ok
         return jsonify({
             "ready": all_ready,
             "gemini_configured": configured,
+            "provider": settings_.llm_provider,
+            "local_models": local,
             "vector_store": get_settings().vector_store,
             "vector_store_healthy": vector_ok,
             "redis_healthy": redis_ok,
@@ -546,7 +553,8 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             "success": True,
             "sources": k.list_sources(),
             "stats": k.stats(),
-            "gemini_configured": get_settings().gemini_configured,
+            "gemini_configured": get_settings().model_configured,
+            "provider": get_settings().llm_provider,
             "render_js": js_render.status(),
         })
 
@@ -575,7 +583,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         if stype not in SOURCE_TYPES:
             raise ValidationError(f"Unknown source type '{stype}'. Use one of: {', '.join(SOURCE_TYPES)}.")
         render_js = _opt_str(data, "render_js", 10)
-        ensure_gemini_configured()
+        ensure_model_configured()
         text, detail, effective_type = ingest_text_source(source, stype, render_js)
         if not text:
             raise IngestionError(detail or f"Failed to extract content from {effective_type}.")
@@ -611,11 +619,11 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             except UnicodeDecodeError:
                 text = data.decode("latin-1")
         else:
-            ensure_gemini_configured()
+            ensure_model_configured()
             text = ingest_file_via_gemini(data, mime, FILE_PROMPTS[source_type])
         if not text:
             raise IngestionError(f"Could not extract any content from '{filename}'.")
-        ensure_gemini_configured()
+        ensure_model_configured()
         return _ingest(get_kb(), text, filename, source_type, metadata={"filename": filename})
 
     # ── Q&A and chat ────────────────────────────────────────────────────────
@@ -635,7 +643,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         prefix = _opt_str(data, "path_prefix", 300) or "/"
         if not prefix.startswith("/"):
             raise ValidationError("'path_prefix' must start with '/'.")
-        ensure_gemini_configured()
+        ensure_model_configured()
         job = get_crawl_manager().start(
             get_kb(), url,
             max_pages=_opt_int(data, "max_pages", min(s.crawl_site_default_pages, s.crawl_site_max_pages), 1,
@@ -705,7 +713,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         k_base = get_kb()
         if k_base.count() == 0:
             return _error("Knowledge base is empty. Add a web page, document or video first.", 422)
-        ensure_gemini_configured()
+        ensure_model_configured()
         result = search_kb(k_base, query, k=k, per_page=per_page, **filters)
         return jsonify({"success": True, **result})
 
@@ -716,7 +724,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         question = _required_str(data, "question", "Question", get_settings().max_question_chars)
         k = get_kb()
         source = _scope(k, data)
-        ensure_gemini_configured()
+        ensure_model_configured()
         hits = k.hybrid_search(question, source_filter=source)
         if not hits:
             return jsonify({
@@ -735,7 +743,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         k = get_kb()
         source = _scope(k, data)
         history = _clean_history(data.get("history"), get_settings().chat_history_turns)
-        ensure_gemini_configured()
+        ensure_model_configured()
         hits = k.hybrid_search(message, source_filter=source) if k.count() else []
         return message, hits, chat_prompt(message, hits, history)
 
@@ -795,7 +803,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         pool = k.list_chunks(source)
         if not pool:
             return _error("No content to summarize yet. Add a source first.", 404)
-        ensure_gemini_configured()
+        ensure_model_configured()
         text = _balanced_text(pool, get_settings().summary_max_chars)
         return jsonify({
             "success": True,
@@ -817,7 +825,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         source = _scope(k, data)
         if k.count() == 0:
             return _error("Knowledge base is empty. Add a web page, document or video first.", 422)
-        ensure_gemini_configured()
+        ensure_model_configured()
         hits = k.hybrid_search(topic, source_filter=source)
         if not hits:
             return _error("No relevant content found for this topic. Try another topic or add sources.", 404)
@@ -842,7 +850,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         pool = k.list_chunks(source)
         if not pool:
             return _error("No content available yet. Add a source first.", 404)
-        ensure_gemini_configured()
+        ensure_model_configured()
         text = _balanced_text(pool, get_settings().entity_max_chars)
         raw = generate_content(entities_prompt(text), system=SYSTEM_INSTRUCTION, json_mode=True)
         try:
@@ -871,7 +879,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         frames = _opt_int(data, "frames", 6, 2, 16)
         style = _opt_str(data, "style", 80) or "clear and friendly"
         _need_content(k)
-        ensure_gemini_configured()
+        ensure_model_configured()
         result = create_mod.generate_storyboard(k, topic=topic, sources=scope, frames=frames, style=style)
         if not result or not result["frames"]:
             return _error("No relevant content found for this storyboard. Try another topic or add sources.", 404)
@@ -891,7 +899,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         instruction = _opt_str(data, "instruction", 300)
         scope = _studio_scope(k, data)
         _need_content(k)
-        ensure_gemini_configured()
+        ensure_model_configured()
         result = create_mod.regenerate_frame(k, frames=frames, index=index, topic=topic, instruction=instruction,
                                              sources=scope)
         if not result:
@@ -910,7 +918,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
             raise ValidationError(f"Difficulty must be one of: {', '.join(create_mod.DIFFICULTIES)}.")
         scope = _studio_scope(k, data)
         _need_content(k)
-        ensure_gemini_configured()
+        ensure_model_configured()
         result = create_mod.generate_flashcards(k, topic=topic, sources=scope, count=count, difficulty=difficulty)
         if not result or not result["cards"]:
             return _error("Could not make flashcards from this content. Try another topic or add sources.", 404)
@@ -923,7 +931,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         topic = _opt_str(data, "topic", get_settings().tool_topic_max_chars)
         max_nodes = _opt_int(data, "max_nodes", 80, 5, graph_mod.MAX_NODES)
         _need_content(k)
-        ensure_gemini_configured()
+        ensure_model_configured()
         g_ = graph_mod.build_graph(k, sources=scope, topic=topic, max_nodes=max_nodes,
                                    use_cache=not _opt_bool(data, "refresh", False))
         if not g_ or not g_["nodes"]:
@@ -1011,7 +1019,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         k = get_kb()
         scope = _studio_scope(k, data)
         _need_content(k)
-        ensure_gemini_configured()
+        ensure_model_configured()
         chunks = [c for c in k.list_chunks() if scope is None or c["source"] in scope]
         all_texts = [c["text"] for c in k.list_chunks()]
         by_src: dict[str, list[dict]] = defaultdict(list)
@@ -1055,13 +1063,17 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
                         "fallback": fallback})
 
     # ── Learn: study path, learner model, planner, lessons ────────────────
-    def _learn_ctx(data):
-        learner = learning.check_learner_id(data.get("learner"))
+    def _study_graph(data):
         data = {**data, "max_nodes": data.get("max_nodes", 60)}
         k, scope, g_ = _graph_from(data)
         path = learning.study_path(g_)
         if not path["concepts"]:
             raise NotFoundError("No concepts to study were found in this content.")
+        return k, scope, g_, path
+
+    def _learn_ctx(data):
+        learner = learning.check_learner_id(data.get("learner"))
+        k, scope, _, path = _study_graph(data)
         return k, scope, learner, path
 
     def _concept_id(data) -> str:
@@ -1076,9 +1088,12 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         state = learning.load_learner(learner)
         minutes = _opt_int(data, "minutes", 30, 10, 90)
         items = learning.plan_block(path, state, minutes)
+        decisions = learning.plan_decisions(path, state, items, minutes)
+        learning.log_plan(state, items, decisions)
+        learning.save_learner(learner, state)
         prog = learning.progress(path, state)
         return jsonify({"success": True, "items": items, "minutes": sum(i["minutes"] for i in items),
-                        "digest": learning.digest(path, items), "edited": path["edited"],
+                        "digest": learning.digest(path, items), "edited": path["edited"], "decisions": decisions,
                         "progress": {k: prog[k] for k in ("mastered", "learning", "new", "due", "streak")},
                         "total": len(path["order"]), "fallback": path["fallback"]})
 
@@ -1172,6 +1187,30 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
                         "progress": learning.progress(path, state), "learner_state": state,
                         "edges": learning.load_overrides()})
 
+    @route("/api/learn/graph-export", methods=("POST",))
+    @api_endpoint(limited=True)
+    def learn_graph_export():
+        """The concept graph and study order as JSON or GraphML, with the learner's mastery if given."""
+        data = _json_body()
+        _, _, g_, path = _study_graph(data)
+        state = learning.load_learner(learning.check_learner_id(data["learner"])) if data.get("learner") else None
+        doc = exports.graph_document(path, g_, state)
+        if (_opt_str(data, "format", 10) or "json") == "graphml":
+            return jsonify({"success": True, "filename": "knowledgeforge-graph.graphml",
+                            "mime": "application/graphml+xml", "content": exports.graphml(doc)})
+        return jsonify({"success": True, "filename": "knowledgeforge-graph.json", "mime": "application/json",
+                        "content": json.dumps(doc, ensure_ascii=False, indent=2)})
+
+    @route("/api/learn/anki", methods=("POST",))
+    @api_endpoint(limited=True)
+    def learn_anki():
+        """Concept and mistake cards as an Anki import file."""
+        data = _json_body()
+        _, _, learner, path = _learn_ctx(data)
+        text, n = exports.anki_tsv(path, learning.load_learner(learner))
+        return jsonify({"success": True, "filename": "knowledgeforge-anki.txt", "mime": "text/plain",
+                        "content": text, "notes": n})
+
     @route("/api/packs", methods=("GET",))
     @api_endpoint
     def list_packs():
@@ -1182,14 +1221,45 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
     def install_pack():
         """Ingest a domain pack's sources and seed its prerequisites."""
         pack = packs_mod.load_pack(_required_str(_json_body(), "id", "Pack id", 64))
-        ensure_gemini_configured()
+        return _install(pack)
+
+    @route("/api/packs/import", methods=("POST",))
+    @api_endpoint(limited=True)
+    def import_pack():
+        """Install a pack file someone shared: ``{"pack": {...}, "save": true}`` also adds it to the library."""
+        data = _json_body()
+        pack = packs_mod.validate_pack(data.get("pack"))
+        if _opt_bool(data, "save", False):
+            packs_mod.save_pack(pack)
+        return _install(pack)
+
+    @route("/api/packs/export", methods=("POST",))
+    @api_endpoint(limited=True)
+    def export_pack():
+        """The knowledge base as a shareable pack: source text, the study order's links and the graph."""
+        data = _json_body()
+        k = get_kb()
+        _need_content(k)
+        path = graph_doc = None
+        try:
+            _, _, g_, path = _study_graph(data)
+            graph_doc = exports.graph_document(path, g_)
+        except KnowledgeForgeError:
+            logger.info("Pack export without a study path: the graph could not be built.")
+        pack = packs_mod.export_pack(k, data, path, graph_doc, _studio_scope(k, data))
+        return jsonify({"success": True, "filename": f"{pack['id']}.json", "mime": "application/json",
+                        "content": json.dumps(pack, ensure_ascii=False, indent=1),
+                        "sources": len(pack["sources"]), "prerequisites": len(pack["prerequisites"])})
+
+    def _install(pack):
+        ensure_model_configured()
         k = get_kb()
 
         def ingest(src):
             label = src.get("url") or src.get("title") or "pack note"
             try:
                 if src["type"] == "text":
-                    label = src["title"] or _note_label(src["text"], None)
+                    label = src["title"] or src.get("url") or _note_label(src["text"], None)
                     text, detail, stype = src["text"], None, "text"
                 else:
                     text, detail, stype = ingest_text_source(src["url"], src["type"], None)
@@ -1220,7 +1290,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         minimum = get_settings().cluster_min_chunks
         if k.count() < minimum:
             return _error(f"Need at least {minimum} content chunks to cluster. Add more content first.", 400)
-        ensure_gemini_configured()
+        ensure_model_configured()
         chunks, embeddings = k.get_embeddings_for_clustering()
         image, labels = render_cluster_plot(chunks, embeddings, get_settings().cluster_max_topics)
         return jsonify({"success": True, "image": image, "labels": labels})

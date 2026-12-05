@@ -1,4 +1,4 @@
-"""Gemini embedding helpers with retry, model fallback and batch resilience."""
+"""Embedding helpers (Gemini or a local Ollama model) with retry, model fallback and batch resilience."""
 from __future__ import annotations
 
 import logging
@@ -7,10 +7,10 @@ from collections import OrderedDict
 
 import numpy as np
 
-from knowledge_forge import gemini
+from knowledge_forge import gemini, ollama
 from knowledge_forge.config import get_settings
 from knowledge_forge.errors import ConfigurationError, KnowledgeForgeError, LLMError, RateLimitError
-from knowledge_forge.llm import ensure_gemini_configured
+from knowledge_forge.llm import ensure_model_configured
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,8 @@ QUERY_TASK = "RETRIEVAL_QUERY"
 
 def _model_candidates() -> list[str]:
     settings = get_settings()
+    if settings.local_models:
+        return [settings.ollama_embed_model]
     seen: set[str] = set()
     out: list[str] = []
     for m in (settings.embed_model, *settings.embed_fallback_models):
@@ -41,6 +43,9 @@ def _uses_prefixes(model: str) -> bool:
 
 
 def _prepare(texts: list[str], model: str, task: str) -> tuple[list[str], str | None]:
+    if "nomic-embed" in model:  # nomic models are trained with these task prefixes
+        prefix = "search_query: " if task == QUERY_TASK else "search_document: "
+        return [prefix + t for t in texts], None
     if not _uses_prefixes(model):
         return texts, task
     if task == QUERY_TASK:
@@ -51,12 +56,16 @@ def _prepare(texts: list[str], model: str, task: str) -> tuple[list[str], str | 
 def _embed_raw(texts: list[str], model: str, task: str) -> np.ndarray:
     dim = get_settings().embed_dim
     prepared, task_type = _prepare(texts, model, task)
-    vectors = gemini.embed(prepared, model, task_type, dim)
+    if get_settings().local_models:
+        vectors = ollama.embed(prepared, model)
+    else:
+        vectors = gemini.embed(prepared, model, task_type, dim)
     if len(vectors) != len(texts):
         raise LLMError(f"Embedding count mismatch: sent {len(texts)}, got {len(vectors)}")
     for v in vectors:
         if len(v) != dim:
-            raise LLMError(f"Expected {dim}-dim embeddings, got {len(v)} (check EMBED_DIM)")
+            raise ConfigurationError(f"{model} returns {len(v)}-dim embeddings but EMBED_DIM is {dim}. "
+                                     f"Set EMBED_DIM={len(v)} and re-add your sources.")
     return np.asarray(vectors, dtype="float32")
 
 
@@ -66,7 +75,7 @@ def _resolve_active_model() -> str:
     with _model_lock:
         if _active_model:
             return _active_model
-        ensure_gemini_configured()
+        ensure_model_configured()
         last: Exception | None = None
         for model in _model_candidates():
             try:
