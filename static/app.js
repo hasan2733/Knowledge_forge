@@ -714,7 +714,7 @@
       return [`Summarise “${name}”`, `Summarise the main points of "${name}".`];
     });
     box.replaceChildren(...[...recent, ...base].slice(0, 4).map(([label, prompt]) =>
-      el("button", { class: "chip", type: "button", "data-prompt": prompt }, icon("spark"), label)));
+      el("button", { class: "chip", type: "button", "data-prompt": prompt }, icon("chat-q"), label)));
     $("#chat-empty p").textContent = state.sources.length
       ? `Answers are grounded in your ${state.sources.length} source${state.sources.length === 1 ? "" : "s"} and cite the passages they use.`
       : "Add a link, notes or a file in the sidebar, then ask questions. Answers cite the passages they use.";

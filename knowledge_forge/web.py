@@ -1092,7 +1092,8 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         s = learning.record_answer(state, cid, result["correct"], q["type"], str(q.get("question", "")),
                                    str(data.get("given", "")))
         learning.save_learner(learner, state)
-        return jsonify({"success": True, **result, "mastery": s["p"], "label": learning.mastery_label(s["p"])})
+        return jsonify({"success": True, **result, "mastery": s["p"],
+                        "label": learning.mastery_label(s["p"], s["attempts"])})
 
     @route("/api/learn/complete", methods=("POST",))
     @api_endpoint
@@ -1108,7 +1109,7 @@ def create_app(kb: KnowledgeBase | None = None) -> FastAPI:
         s = learning.schedule(state, cid, correct / total)
         learning.save_learner(learner, state)
         return jsonify({"success": True, "due": s["due"], "interval_days": s["interval"], "mastery": s["p"],
-                        "label": learning.mastery_label(s["p"])})
+                        "label": learning.mastery_label(s["p"], s["attempts"])})
 
     @route("/api/learn/progress", methods=("POST",))
     @api_endpoint(limited=True)

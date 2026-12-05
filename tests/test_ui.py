@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from knowledge_forge.web import create_app
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
-FEATURE_JS = ("app.js", "sm2.js", "crawl.js", "search.js", "create.js", "graph.js")
+FEATURE_JS = ("app.js", "sm2.js", "crawl.js", "search.js", "create.js", "graph.js", "learn.js")
 
 
 @pytest.fixture
@@ -22,9 +22,10 @@ def test_index_has_all_views_and_crawl_limits(client):
     res = client.get("/")
     assert res.status_code == 200
     html = res.text
-    for view in ("chat", "search", "create", "graph", "tools", "insights"):
+    for view in ("chat", "learn", "search", "create", "graph", "tools", "insights"):
         assert f'data-view-pane="{view}"' in html
-    for ident in ("form-site", "crawl-jobs", "search-form", "create-form", "graph-out", "sb-frames", "fc-count"):
+    for ident in ("form-site", "crawl-jobs", "search-form", "create-form", "graph-out", "sb-frames", "fc-count",
+                  "learn-main", "learn-go"):
         assert f'id="{ident}"' in html
     assert re.search(r'id="site-pages"[^>]*max="\d+"', html)
     for js in FEATURE_JS:

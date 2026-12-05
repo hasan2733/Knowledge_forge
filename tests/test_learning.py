@@ -128,6 +128,9 @@ def test_lesson_validation_caps_and_fallback(kb, monkeypatch):
     assert lesson["fallback"] and lesson["questions"] and lesson["sources"]
     assert len(lesson["explanation"].split()) <= learning.WORD_CAPS["review"] + 1
     assert lesson["requires"] == ["Chain rule"]
+    for q in lesson["questions"]:
+        if q["type"] == "mcq":
+            assert "backpropagation" not in q["question"].lower()
     long = " ".join(["word"] * 400)
     v = learning.validate_lesson({"explanation": long, "questions": [
         {"type": "mcq", "question": "Q?", "options": ["a", "b", "c", "d"], "answer": "2"},
@@ -186,3 +189,19 @@ def test_learn_endpoints_flow(kb, monkeypatch):
     assert prog["learning"] == 1 and prog["new"] == 2
     assert c.post("/api/learn/lesson", json={**who, "concept": "nope"}).status_code == 404
     assert c.post("/api/learn/reset", json=who).json()["success"]
+
+
+def test_fallback_mcq_never_quotes_the_answer():
+    concept = {"id": "bp", "name": "Backpropagation", "description": "Backpropagation computes gradients."}
+    others = [concept, {"id": "a", "name": "Gradient"}, {"id": "b", "name": "Loss"}, {"id": "c", "name": "Chain rule"}]
+    passages = [{"text": "Backpropagation computes gradients. It uses the chain rule."}]
+    lesson = learning.heuristic_lesson(concept, passages, others, 60)
+    mcq = next(q for q in lesson["questions"] if q["type"] == "mcq")
+    assert "backpropagation" not in mcq["question"].lower() and "This computes gradients." in mcq["question"]
+    assert mcq["options"][mcq["answer"]] == "Backpropagation"
+
+
+def test_mastery_label():
+    assert learning.mastery_label(0.2, 0) == "new"
+    assert learning.mastery_label(0.18, 3) == "shaky"
+    assert learning.mastery_label(0.7, 3) == "getting there" and learning.mastery_label(0.9, 5) == "mastered"

@@ -423,9 +423,11 @@ def heuristic_lesson(concept: dict, passages: list[dict], others: list[dict], ca
                                                                        if s != concept.get("description")]))
     questions = []
     distractors = [o["name"] for o in others if o["id"] != concept["id"]][:3]
-    if concept.get("description") and len(distractors) >= 2:
+    clue = pat.sub("this", concept.get("description") or "").strip()  # never quote the answer in the question
+    clue = clue[:1].upper() + clue[1:]
+    if clue and len(distractors) >= 2:
         opts = _stable_shuffle([name, *distractors], name)
-        questions.append({"type": "mcq", "question": f"Which term matches this description? {concept['description']}",
+        questions.append({"type": "mcq", "question": f"Which term matches this description? {clue}",
                           "options": opts, "answer": opts.index(name), "explanation": f"That describes {name}."})
     for _, s in sents[:2]:
         masked = pat.sub("_____", s)
@@ -514,8 +516,10 @@ def grade(question: dict, given) -> dict:
     return {"correct": ok, "feedback": question.get("explanation", ""), "method": "overlap", "expected": expected}
 
 
-def mastery_label(p: float) -> str:
-    return "mastered" if p >= MASTERED else "getting there" if p >= READY else "new" if p <= P_INIT else "shaky"
+def mastery_label(p: float, attempts: int) -> str:
+    if not attempts:
+        return "new"
+    return "mastered" if p >= MASTERED else "getting there" if p >= READY else "shaky"
 
 
 def reset_learning_cache() -> None:

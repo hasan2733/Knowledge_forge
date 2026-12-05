@@ -41,6 +41,7 @@ docker build -t knowledge-forge -f dockerfile . && docker run --rm -p 8000:8000 
 
 ## Features
 
+- **Learn (proactive tutor):** instead of waiting for a question, the Learn tab plans your next 20–45 minute block. It builds a prerequisite order over the concepts in your sources, tracks how well you know each one, and picks due reviews first, then gaps under topics you keep missing, then new topics once what they build on is in place. Each lesson is short on purpose (a goal, an explanation capped at 60–120 words with `[n]` citations, one example and three questions). "Go deeper" gives a longer version only when you ask. See [How the tutor works](#how-the-tutor-works).
 - **Ingestion:** web pages (SSRF-guarded, re-checked on every redirect), YouTube transcripts, text, `.txt`/`.md`, PDFs (PyMuPDF, with a Gemini fallback for scanned files), and audio, video and images (Gemini file API).
 - **Hybrid retrieval:** BM25 and dense (FAISS or Qdrant) scores are fused with weights. An optional Gemini re-rank step follows. Chunks are deduplicated by content hash.
 - **Grounded chat:** answers carry `[n]` citations that link to source snippets. Multi-turn history is stored in the browser (localStorage), and you can scope a chat to a single source.
@@ -69,11 +70,21 @@ flowchart LR
 |---|---|
 | `app.py` | Thin entry point (`app = create_app()`), served by gunicorn with Uvicorn workers as `app:app` |
 | `knowledge_forge/config.py` | Typed settings loaded from environment variables |
-| `knowledge_forge/web.py` | Routes, validation and error handling |
+| `knowledge_forge/web.py` | FastAPI routes, validation and error handling (interactive docs at `/docs`) |
 | `knowledge_forge/ingestion.py` | URL validation, crawling, transcripts and file extraction |
 | `knowledge_forge/knowledge_base.py` | Chunk storage, deduplication and hybrid search |
 | `knowledge_forge/vector_store/` | Local FAISS store and Qdrant store |
 | `knowledge_forge/llm.py`, `prompts.py` | Gemini calls with retries, and prompt templates |
+| `knowledge_forge/learning.py` | Prerequisite path, learner model (BKT + SM-2), session planner, lessons and grading |
+
+## How the tutor works
+
+1. **Study path.** The knowledge graph's concepts (dates are skipped) are sent to the model, which lists the direct prerequisites of each one. Names it invents are dropped, cycles are broken, and the result is a topological order. Without the model, edge labels such as "is based on", "requires" or "enables" give the order.
+2. **Learner model.** Each answer updates that concept's mastery with Bayesian Knowledge Tracing; a lucky guess on a 4-option question counts for less than a correct written answer. Finishing a lesson schedules the next review with SM-2. Progress is one JSON file per learner under `DATA_DIR/learners/`, keyed by an id the browser keeps in localStorage. There are no accounts, so anyone with that id can see or reset the progress.
+3. **Planner.** `POST /api/learn/plan` returns at most five items that fit the time budget: due reviews (5 min), "fill a gap" items for a weak prerequisite under a concept you've missed twice (8 min), then new concepts whose prerequisites are at 60% mastery or more (10 min).
+4. **Lessons and grading.** Lessons are generated from the six passages that best match the concept. Multiple-choice answers are checked exactly; written answers are graded by the model, with a word-overlap check when it's unavailable. If the model fails, lessons are built from the source sentences instead and marked as such.
+
+Endpoints: `/api/learn/plan`, `/lesson`, `/answer`, `/complete`, `/progress` and `/reset` (all `POST`, documented at `/docs`).
 
 ## Setup
 
