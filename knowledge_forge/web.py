@@ -18,6 +18,7 @@ from flask import Flask, Response, g, jsonify, render_template, request, stream_
 from knowledge_forge import __version__, js_render, studio
 from knowledge_forge import create as create_mod
 from knowledge_forge import graph as graph_mod
+from knowledge_forge import learning
 from knowledge_forge.cache import redis_health_check
 from knowledge_forge.chunking import content_hash, normalize_text
 from knowledge_forge.config import flask_secret, get_settings
@@ -955,6 +956,89 @@ def create_app(kb: KnowledgeBase | None = None) -> Flask:
             topics = graph_mod.keywords([c["text"] for c in chunks], all_texts, 8)
         return jsonify({"success": True, "overall": overall, "key_topics": topics, "sources": per_source,
                         "fallback": fallback})
+
+    # ── Learn: study path, learner model, planner, lessons ────────────────
+    def _learn_ctx(data):
+        learner = learning.check_learner_id(data.get("learner"))
+        data = {**data, "max_nodes": data.get("max_nodes", 60)}
+        k, scope, g_ = _graph_from(data)
+        path = learning.study_path(g_)
+        if not path["concepts"]:
+            raise NotFoundError("No concepts to study were found in this content.")
+        return k, scope, learner, path
+
+    def _concept_id(data) -> str:
+        cid = _required_str(data, "concept", "Concept", 200)
+        return cid
+
+    @app.route("/api/learn/plan", methods=["POST"])
+    @api_endpoint(limited=True)
+    def learn_plan():
+        data = _json_body()
+        _, _, learner, path = _learn_ctx(data)
+        state = learning.load_learner(learner)
+        minutes = _opt_int(data, "minutes", 30, 10, 90)
+        items = learning.plan_block(path, state, minutes)
+        prog = learning.progress(path, state)
+        return jsonify({"success": True, "items": items, "minutes": sum(i["minutes"] for i in items),
+                        "progress": {k: prog[k] for k in ("mastered", "learning", "new", "due", "streak")},
+                        "total": len(path["order"]), "fallback": path["fallback"]})
+
+    @app.route("/api/learn/lesson", methods=["POST"])
+    @api_endpoint(limited=True)
+    def learn_lesson():
+        data = _json_body()
+        k, scope, learner, path = _learn_ctx(data)
+        mode = _opt_str(data, "mode", 30) or "first_principles"
+        lesson = learning.build_lesson(k, path, _concept_id(data), learning.load_learner(learner), sources=scope,
+                                       mode=mode, deeper=_opt_bool(data, "deeper", False))
+        return jsonify({"success": True, **lesson})
+
+    @app.route("/api/learn/answer", methods=["POST"])
+    @api_endpoint(limited=True)
+    def learn_answer():
+        data = _json_body()
+        learner = learning.check_learner_id(data.get("learner"))
+        cid = _concept_id(data)
+        q = data.get("question")
+        if not isinstance(q, dict) or q.get("type") not in ("mcq", "recall"):
+            raise ValidationError("question must be a lesson question object.")
+        result = learning.grade(q, data.get("given"))
+        state = learning.load_learner(learner)
+        s = learning.record_answer(state, cid, result["correct"], q["type"], str(q.get("question", "")),
+                                   str(data.get("given", "")))
+        learning.save_learner(learner, state)
+        return jsonify({"success": True, **result, "mastery": s["p"], "label": learning.mastery_label(s["p"])})
+
+    @app.route("/api/learn/complete", methods=["POST"])
+    @api_endpoint
+    def learn_complete():
+        data = _json_body()
+        learner = learning.check_learner_id(data.get("learner"))
+        cid = _concept_id(data)
+        total = _opt_int(data, "total", 0, 0, 20)
+        correct = _opt_int(data, "correct", 0, 0, 20)
+        if total == 0 or correct > total:
+            raise ValidationError("correct and total must describe the questions you answered.")
+        state = learning.load_learner(learner)
+        s = learning.schedule(state, cid, correct / total)
+        learning.save_learner(learner, state)
+        return jsonify({"success": True, "due": s["due"], "interval_days": s["interval"], "mastery": s["p"],
+                        "label": learning.mastery_label(s["p"])})
+
+    @app.route("/api/learn/progress", methods=["POST"])
+    @api_endpoint(limited=True)
+    def learn_progress():
+        data = _json_body()
+        _, _, learner, path = _learn_ctx(data)
+        return jsonify({"success": True, **learning.progress(path, learning.load_learner(learner)),
+                        "fallback": path["fallback"]})
+
+    @app.route("/api/learn/reset", methods=["POST"])
+    @api_endpoint
+    def learn_reset():
+        learning.reset_learner(learning.check_learner_id(_json_body().get("learner")))
+        return jsonify({"success": True, "message": "Your progress was reset."})
 
     @app.route("/api/cluster-topics", methods=["GET"])
     @api_endpoint(limited=True)
