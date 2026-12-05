@@ -1,4 +1,5 @@
 -r requirements.txt
 pytest==8.4.2
-httpx2==2.18.0
+httpx2==2.18.0; python_version >= "3.11"
+httpx2==2.14.0; python_version < "3.11"
 ruff==0.17.3
